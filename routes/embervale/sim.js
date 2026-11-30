@@ -64,6 +64,57 @@ class ZoneSim {
     return moved;
   }
 
+  // (game v2.0.0) chasing round trees, rocks and ponds: straight at the player while the way is open, otherwise along
+  // a short A* path that is worked out again when the player moves to another tile (at most every 0.6 s)
+  lineClear(x0, y0, x1, y1, r) {
+    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 12);
+    for (let k = 1; k <= n; k++) if (!this.canStand(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, r)) return false;
+    return true;
+  }
+  findPath(sx, sy, tx, ty) {
+    const Z = this.Z, W = Z.w, H = Z.h, N = W * H;
+    if (sx < 0 || sy < 0 || sx >= W || sy >= H || tx < 0 || ty < 0 || tx >= W || ty >= H) return null;
+    const s = sy * W + sx, goal = ty * W + tx;
+    const g = new Float32Array(N).fill(1e9), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N), heap = [];
+    const push = (fv, i) => { heap.push([fv, i]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+    const h = (i) => { const dx = Math.abs(i % W - tx), dy = Math.abs(((i / W) | 0) - ty); return Math.max(dx, dy) + 0.414 * Math.min(dx, dy); };
+    g[s] = 0; push(h(s), s); let it = 0, best = s, bh = h(s);
+    while (heap.length && it++ < 2500) {
+      const i = pop()[1]; if (closed[i]) continue; closed[i] = 1; if (i === goal) { best = goal; break; }
+      const hi = h(i); if (hi < bh) { bh = hi; best = i; }
+      const x = i % W, y = (i / W) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue; const nx = x + dx, ny = y + dy;
+        if (this.blocked(nx, ny) || (dx && dy && (this.blocked(x + dx, y) || this.blocked(x, y + dy)))) continue;
+        const ni = ny * W + nx; if (closed[ni]) continue; const ng = g[i] + (dx && dy ? 1.414 : 1);
+        if (ng < g[ni]) { g[ni] = ng; from[ni] = i; push(ng + h(ni), ni); }
+      }
+    }
+    // the goal, or the nearest tile to it that could be reached
+    const out = []; let c = best; while (c !== s && c !== -1) { out.push({ x: (c % W + 0.5) * TILE, y: (((c / W) | 0) + 0.5) * TILE }); c = from[c]; }
+    return out.reverse();
+  }
+  chaseStep(m, tg, s, r) {
+    const now = this.now, f = Math.floor;
+    if (!(m.losT > now)) { m.los = this.lineClear(m.x, m.y, tg.x, tg.y, r); m.losT = now + 0.25; }
+    let gx = tg.x, gy = tg.y;
+    if (!m.los) {
+      const key = f(tg.x / TILE) + "," + f(tg.y / TILE);
+      if (!m.path || (m.pathTo !== key || !m.path.length) && !(m.pathT > now)) { m.path = this.findPath(f(m.x / TILE), f(m.y / TILE), f(tg.x / TILE), f(tg.y / TILE)); m.pathTo = key; m.pathT = now + 0.6; }
+      const P = m.path;
+      if (P && P.length) {
+        // cut corners: skip a waypoint once the next one can be walked to in a straight line
+        while (P.length > 1 && this.lineClear(m.x, m.y, P[1].x, P[1].y, r)) P.shift();
+        if (Math.hypot(P[0].x - m.x, P[0].y - m.y) < 4) P.shift();
+        if (P.length) { gx = P[0].x; gy = P[0].y; }
+      }
+    } else m.path = null;
+    const dx = gx - m.x, dy = gy - m.y, n = Math.hypot(dx, dy) || 1, st = Math.min(s, n);
+    this.moveEnt(m, (dx / n) * st, (dy / n) * st, r);
+    m.face = sface(tg.x - m.x, tg.y - m.y); m.moving = true;
+  }
+
   spawn(type, m) {
     const Z = this.Z, d = MOBS[type];
     let i = Z.spawnTiles[Math.floor(Math.random() * Z.spawnTiles.length)];
@@ -198,8 +249,7 @@ class ZoneSim {
           m.face = sface(tg.x - m.x, tg.y - m.y); m.moving = false;
           if (m.atkT <= 0) { m.atkT = d.boss ? (d.enrage && m.hp < d.hp * d.enrage ? 0.9 : 1.3) : 1.6; this.event("a", m, { t: tg.id }); } // (game v1.86.0) an enraged boss swings faster
         } else if (!(m.stunUntil > this.now)) {
-          const dx = tg.x - m.x, dy = tg.y - m.y, n = Math.hypot(dx, dy) || 1, s = d.spd * slow * dt * 1.15;
-          this.moveEnt(m, (dx / n) * s, (dy / n) * s, Math.min(d.size * 0.6, 11)); m.face = sface(dx, dy); m.moving = true;
+          this.chaseStep(m, tg, d.spd * slow * dt * 1.15, Math.min(d.size * 0.6, 11));
         }
       }
     }
