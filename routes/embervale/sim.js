@@ -15,6 +15,9 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const sface = (dx, dy) => (dx - dy < 0 ? -1 : 1);
 const MAX_EVENTS = 32;
+// (game v2.0.0) water can be waded, slowly, by players and monsters alike; lava (these regions) still cannot
+const LAVA_ZONES = new Set(["crypt", "keep", "caldera", "molten1", "molten2", "molten3", "barrens"]);
+const WADE_SLOW = 0.55;
 // the game's clock (js/sky.js): one game day is 24 real minutes; night is game hour 20 to 5
 const DAY_MS = 24 * 60 * 1000;
 const isNight = (t) => { const h = ((t || Date.now()) % DAY_MS) / DAY_MS * 24; return h >= 20 || h < 5; };
@@ -23,6 +26,7 @@ class ZoneSim {
   constructor(zoneId) {
     this.id = zoneId;
     this.Z = ZONES[zoneId];
+    this.wade = !LAVA_ZONES.has(zoneId);
     this.now = 0;
     this.evs = [];
     this.evId = 0;
@@ -51,7 +55,8 @@ class ZoneSim {
     return { t: m.type, i: m.idx, s: this.mobState(m) };
   }
 
-  blocked(x, y) { const Z = this.Z; return x < 0 || y < 0 || x >= Z.w || y >= Z.h || BLOCK[Z.t[y * Z.w + x]]; }
+  blocked(x, y) { const Z = this.Z; if (x < 0 || y < 0 || x >= Z.w || y >= Z.h) return true; const v = Z.t[y * Z.w + x]; return v === 3 && this.wade ? false : !!BLOCK[v]; }
+  inWater(e) { const Z = this.Z, x = Math.floor(e.x / TILE), y = Math.floor(e.y / TILE); return this.wade && x >= 0 && y >= 0 && x < Z.w && y < Z.h && Z.t[y * Z.w + x] === 3; }
   canStand(x, y, r) {
     const f = Math.floor;
     return !this.blocked(f((x - r) / TILE), f((y - r) / TILE)) && !this.blocked(f((x + r) / TILE), f((y - r) / TILE)) &&
@@ -59,6 +64,7 @@ class ZoneSim {
   }
   moveEnt(e, dx, dy, r) {
     let moved = false;
+    if (this.inWater(e)) { dx *= WADE_SLOW; dy *= WADE_SLOW; }
     if (dx && this.canStand(e.x + dx, e.y, r)) { e.x += dx; moved = true; }
     if (dy && this.canStand(e.x, e.y + dy, r)) { e.y += dy; moved = true; }
     return moved;
