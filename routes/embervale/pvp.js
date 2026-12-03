@@ -68,6 +68,7 @@ function attachPvp(socket, ns) {
     socket.data.pvpStats.ok++;
     const out = { from: socket.id, k: msg.k, d, c: msg.c ? 1 : 0 };
     if (kind === "arena") out.m = String(msg.m || "").slice(0, 16);
+    if (msg.t === "p" || msg.t === "g") out.t = msg.t; // physical or spell (game v2.2.1: Windveil and Stone Ward block only physical hits)
     t.emit("pvpHurt", out);
   });
 
