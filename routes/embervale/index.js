@@ -151,6 +151,34 @@ router.delete("/character", requireEmbervaleAuth, async (req, res) => {
   }
 });
 
+// Delete the whole account (Google Play requires players can do this from the game and from a web page).
+// Asks for the username and password again, so it works without a token and a stolen token alone cannot do it.
+// Removes the account (every character and the shared storage), its market listings and unclaimed sales, and takes
+// it out of its guild (an officer or the longest member leads on; an empty guild is removed).
+router.post("/account/delete", authLimiter, async (req, res) => {
+  try {
+    const c = readCredentials(req.body);
+    if (c.error) return res.status(400).json({ error: "Wrong username or password" });
+    if (req.body?.confirm !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm" });
+    const acct = await EmberAccount.findOne({ username: c.username });
+    if (!acct || !(await bcrypt.compare(c.password, acct.passwordHash))) return res.status(401).json({ error: "Wrong username or password" });
+    const EmberGuild = require("../../models/embervale/EmberGuild");
+    const { EmberListing, EmberPurse } = require("../../models/embervale/EmberMarket");
+    for (const g of await EmberGuild.find({ "members.u": c.username })) {
+      g.members = g.members.filter((m) => m.u !== c.username);
+      if (!g.members.length) { await EmberGuild.deleteOne({ _id: g._id }); continue; }
+      if (!g.members.some((m) => m.rank === "leader")) (g.members.find((m) => m.rank === "officer") || g.members[0]).rank = "leader";
+      await g.save();
+    }
+    await EmberListing.deleteMany({ seller: c.username });
+    await EmberPurse.deleteMany({ seller: c.username });
+    await EmberAccount.deleteOne({ _id: acct._id });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: "Could not delete the account" });
+  }
+});
+
 // Error reports from players' games, and admin backups (routes/embervale/errors.js)
 router.use(errorsRouter);
 
