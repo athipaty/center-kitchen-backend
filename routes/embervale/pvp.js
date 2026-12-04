@@ -11,7 +11,9 @@ const { _gw } = require("./guildwar");
 const { brawlIn } = require("./brawl");
 
 const REACH = 520;           // px: a little more than the games' own 450, as positions here are a moment old
-const HITS_PER_SEC = 14;     // multi-hit skills land several hits at once; nobody honest sends more than this
+const HITS_PER_SEC = 14;     // per target: multi-hit skills land several hits at once; nobody honest sends more than this at one player
+const HITS_TOTAL_PER_SEC = 140; // all targets together: an area skill in a 10-20 player brawl hits everyone at once (a 10-player
+                                // test lost 10-20% of hits under the old single 14/s limit); this still stops a flood
 const KINDS = { hit: "duel", ah: "arena", gh: "gw", fa: "brawl" };
 const KEEP_ZONE = "keep";
 
@@ -40,7 +42,8 @@ function fighting(kind, a, t, msg, ns) {
 
 function attachPvp(socket, ns) {
   const on = (ev, fn) => socket.on(ev, (msg) => { try { fn(msg && typeof msg === "object" ? msg : {}); } catch { /* ignore bad message */ } });
-  let tokens = HITS_PER_SEC, last = Date.now();
+  let tokens = HITS_TOTAL_PER_SEC, last = Date.now();
+  const perTarget = new Map(); // target socket id -> { n: tokens left, at: last refill }
   socket.data.pvpStats = { ok: 0, refused: 0 };
   socket.emit("pvpReady", { v: 1 });
 
@@ -51,12 +54,18 @@ function attachPvp(socket, ns) {
   on("pvpHit", (msg) => {
     const refuse = () => { socket.data.pvpStats.refused++; };
     const now = Date.now();
-    tokens = Math.min(HITS_PER_SEC, tokens + ((now - last) / 1000) * HITS_PER_SEC); last = now;
+    tokens = Math.min(HITS_TOTAL_PER_SEC, tokens + ((now - last) / 1000) * HITS_TOTAL_PER_SEC); last = now;
     if (tokens < 1) return refuse();
     tokens -= 1;
     const kind = KINDS[msg.k];
     const t = ns.sockets.get(String(msg.to || ""));
     if (!kind || !t || t.id === socket.id || t.data.channel !== socket.data.channel) return refuse();
+    // each target has its own limit, so an area skill can land on everyone it reaches
+    let b = perTarget.get(t.id);
+    if (!b) { if (perTarget.size > 64) for (const [id, x] of perTarget) if (now - x.at > 5000) perTarget.delete(id); b = { n: HITS_PER_SEC, at: now }; perTarget.set(t.id, b); }
+    b.n = Math.min(HITS_PER_SEC, b.n + ((now - b.at) / 1000) * HITS_PER_SEC); b.at = now;
+    if (b.n < 1) return refuse();
+    b.n -= 1;
     const pa = socket.data.presence, pt = t.data.presence;
     if (!pa || !pt || typeof pa.z !== "string" || pa.z !== pt.z) return refuse();
     if (Math.hypot(fin(pa.x) - fin(pt.x), fin(pa.y) - fin(pt.y)) > REACH) return refuse();
