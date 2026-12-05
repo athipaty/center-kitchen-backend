@@ -154,6 +154,15 @@ class ZoneSim {
     if (h.sl) m.slowUntil = this.now + clamp(Number(h.sl) || 0, 0, 6);
     // frozen or stunned by a skill: it cannot move or attack for a few seconds
     if (h.sk === "freeze" || h.sk === "stun") { m.ail = h.sk; m.ailUntil = this.now + clamp(Number(h.st) || 0, 0, 5); }
+    // (game v2.3.79) Shadow Swap: the monster is moved to where the player stood, if it is close and walkable (bosses stay put)
+    if (h.mx !== undefined && h.my !== undefined) {
+      const nx = Number(h.mx), ny = Number(h.my), to = { x: nx, y: ny };
+      if (Number.isFinite(nx) && Number.isFinite(ny) && !m.d.boss && !m.d.world && dist(player, to) <= 300 && dist(m, to) <= 380 &&
+        this.canStand(nx, ny, Math.min(m.d.size * 0.6, 11))) {
+        const x0 = Math.round(m.x), y0 = Math.round(m.y); m.x = nx; m.y = ny; m.path = null;
+        this.event("b", m, { x0, y0, x1: Math.round(nx), y1: Math.round(ny) });
+      }
+    }
     // a reborn hero (game v0.66+) starts again at level 1 with their old gear and skills: judge them 70 levels higher;
     // a master (third-tier) calling (game v0.86+) hits harder still: 30 more
     const cap = 400 + clamp(Math.floor(Number(player.lv) || 1) + (player.rb ? 70 : 0) + (player.j3 ? 30 : 0), 1, 130) * 150;
