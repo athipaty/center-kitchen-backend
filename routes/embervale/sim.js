@@ -9,6 +9,23 @@ const TILE = WORLD.tile, PR = WORLD.pr, BLOCK = WORLD.block;
 const ZONES = {};
 for (const [id, z] of Object.entries(WORLD.zones)) ZONES[id] = { ...z, t: Buffer.from(z.t, "base64") };
 const MOBS = WORLD.mobs;
+// (game v2.3.82) elite monsters: about 1 in 30 spawns with a trait. The same table is in the game (js/elites.js);
+// the trait number travels in the monster's flags (bits 7-9) so every player sees the same elite.
+const ELITE = [null,
+  { hp: 4, size: 1.4, spd: 0.85 },          // 1 Giant
+  { hp: 2, spd: 1.6, atkIv: 1.0 },          // 2 Swift
+  { hp: 3 },                                 // 3 Armored (the game cuts the damage it takes)
+  { hp: 2.5, atk: 1.7 },                     // 4 Frenzied
+  { hp: 2 }];                                // 5 Explosive (the game makes it blow up when it dies)
+const ELITE_CHANCE = 1 / 30;
+const eliteCache = new Map();
+function eliteDef(type, k) {
+  const key = type + ":" + k; if (eliteCache.has(key)) return eliteCache.get(key);
+  const b = MOBS[type], e = ELITE[k];
+  const d = { ...b, hp: Math.round(b.hp * e.hp), size: Math.round(b.size * (e.size || 1)), spd: b.spd * (e.spd || 1), atk: Math.round(b.atk * (e.atk || 1)),
+    atkIv: e.atkIv || b.atkIv, drops: (b.drops || []).map(([i, c]) => [i, Math.min(0.9, c * 2.5)]), sigChance: Math.min(0.5, (b.sigChance || 0.0005) * 3), elite: k };
+  eliteCache.set(key, d); return d;
+}
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -137,6 +154,8 @@ class ZoneSim {
     const x = (i % Z.w + 0.5) * TILE, y = (((i / Z.w) | 0) + 0.5) * TILE;
     Object.assign(m, { d, x, y, calls: 0, sx: x, sy: y, hp: d.hp, state: "idle", atkT: 0, wT: rnd(0, 3), tx: null, ty: null, face: 1,
       dead: false, slowUntil: 0, ail: null, ailUntil: 0, moving: false, slamT: this.now + 6, slamAt: 0, zoneT: this.now + 4, sigT: this.now + 6, stunUntil: 0, dmg: new Map(), pty: new Map(), respawnAt: 0 });
+    m.elite = 0;
+    if (!d.boss && !d.world && !m.world && Math.random() < ELITE_CHANCE) { m.elite = 1 + Math.floor(Math.random() * 5); m.d = eliteDef(type, m.elite); m.hp = m.d.hp; }
     return m;
   }
 
@@ -262,7 +281,7 @@ class ZoneSim {
         m.atkT -= dt;
         if (dp <= reach) {
           m.face = sface(tg.x - m.x, tg.y - m.y); m.moving = false;
-          if (m.atkT <= 0) { m.atkT = d.boss ? (d.enrage && m.hp < d.hp * d.enrage ? 0.9 : 1.3) : 1.6; this.event("a", m, { t: tg.id }); } // (game v1.86.0) an enraged boss swings faster
+          if (m.atkT <= 0) { m.atkT = d.boss ? (d.enrage && m.hp < d.hp * d.enrage ? 0.9 : 1.3) : (d.atkIv || 1.6); this.event("a", m, { t: tg.id }); } // (game v1.86.0) an enraged boss swings faster
         } else if (!(m.stunUntil > this.now)) {
           this.chaseStep(m, tg, d.spd * slow * dt * 1.15, Math.min(d.size * 0.6, 11));
         }
@@ -324,7 +343,7 @@ class ZoneSim {
   mobState(m) {
     return [Math.round(m.x), Math.round(m.y), m.dead ? 0 : Math.round(clamp(m.hp / m.d.hp, 0, 1) * 1000),
       (m.dead ? 1 : 0) | (m.moving ? 2 : 0) | (m.face < 0 ? 4 : 0) | (m.state === "chase" ? 8 : 0) | (m.slowUntil > this.now ? 16 : 0) |
-      (m.ailUntil > this.now ? (m.ail === "freeze" ? 32 : 64) : 0)];
+      (m.ailUntil > this.now ? (m.ail === "freeze" ? 32 : 64) : 0) | ((m.elite || 0) << 7)];
   }
 }
 
