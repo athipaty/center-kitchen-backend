@@ -7,6 +7,7 @@ const { signEmbervaleToken, requireEmbervaleAuth } = require("../../utils/emberv
 const { onlineCount } = require("./socket");
 const { errorsRouter } = require("./errors");
 const { leaderboardRouter } = require("./leaderboard");
+const { feedbackRouter } = require("./feedback");
 
 const USERNAME_RE = /^[a-z0-9_]{3,16}$/;
 const MAX_SAVE_BYTES = 200_000;
@@ -184,6 +185,8 @@ router.use(errorsRouter);
 
 // Leaderboards: top 50 in four lists and last season's Hall of Fame (routes/embervale/leaderboard.js)
 router.use(leaderboardRouter);
+// Feedback notes from players (routes/embervale/feedback.js)
+router.use(feedbackRouter);
 
 // Public: how many players are connected (for a landing page or the title screen).
 router.get("/status", (req, res) => res.json({ online: onlineCount() }));
