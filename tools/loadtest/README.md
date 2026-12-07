@@ -46,3 +46,19 @@ per update. Check the batching itself with `node tools/loadtest/batchcheck.js` a
 Everyone got in up to about 1,100 players (was 775). The update delay at low load is now up to 50 ms (the batch wait).
 Where the CPU goes at 750 players now: the monsters and their messages ~40%, player batches ~14%, garbage collection
 ~14%. Next: send only what changed in each update (smaller batches, less garbage) and lighter monster messages.
+
+## Third run: only what changed (game v2.3.127)
+
+Games that join with pb:2 send only the fields that changed (a whole update every 5 s and on entering an area), and
+get only the changes of the other players in their area. `batchcheck.js` covers it.
+
+| players | CPU | loop delay p99 | msgs out/s | data out | update delay p95 | ping p95 |
+|---|---|---|---|---|---|---|
+| 100 | 16% | 16 ms | 4,300 | 2.3 MB/s | 49 ms | 3 ms |
+| 250 | 31% | 22 ms | 11,000 | 6.2 MB/s | 49 ms | 8 ms |
+| 500 | 58% | 55 ms | 22,400 | 12.9 MB/s | 53 ms | 25 ms |
+| 750 | 86% | 122 ms | 29,800 | 18.4 MB/s | 118 ms | 68 ms |
+| 1000 | 95% | 206 ms | 32,400 | 24.4 MB/s | 203 ms | 158 ms |
+| 1500 | full | 402 ms | 30,200 | 30.2 MB/s | 301 ms | 275 ms |
+
+Everyone got in up to about 1,600 players (was ~1,100). Most of the data now is the monsters' messages.

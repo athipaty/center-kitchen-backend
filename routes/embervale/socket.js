@@ -44,34 +44,66 @@ const farKey = (p) => [p.z, p.n, p.lv, p.c, p.d ? 1 : 0, p.lk, p.vd, chatMark(p)
 // latest update of each player waits up to 50 ms and everyone in the area gets one "peers" message with all of them;
 // the slim copies for the rest of the channel go out every 250 ms (they were already up to 1 s behind by design).
 // Games that did not ask for batches (join without pb:1, an older version still open) get the old single messages.
+// (game v2.3.127) Only what changed: a game that joins with pb:2 sends its update as the fields that changed since its
+// last one (pd:1, _rm: fields gone), with a full one every few seconds and on entering an area. The server keeps the
+// whole update (socket.data.presence) and notes which fields changed (socket.data.dirty: a Set, or true for "all");
+// the next batch gives pb:2 games just those fields ({peer, pd:{...}, _rm:[...]}) and older games the whole update.
 const PEER_FLUSH_MS = 50;
 const FAR_FLUSH_EVERY = 5; // far batches every 5th flush: 250 ms
-const nearBatch = new Map(); // "room:channel@zone" -> Map(peer id -> info)
+const MAX_PRESENCE_KEYS = 90;
+const nearBatch = new Map(); // "room:channel@zone" -> Set(peer socket ids with news)
 const farBatch = new Map();  // "room:channel" -> Map(the sender's presence room or "" -> Map(peer id -> info))
-const queueNear = (room, info) => { let m = nearBatch.get(room); if (!m) nearBatch.set(room, (m = new Map())); m.set(info.peer, info); };
+const queueNear = (room, sid) => { let m = nearBatch.get(room); if (!m) nearBatch.set(room, (m = new Set())); m.add(sid); };
 const queueFar = (key, near, info) => {
   let g = farBatch.get(key); if (!g) farBatch.set(key, (g = new Map()));
   let m = g.get(near || ""); if (!m) g.set(near || "", (m = new Map())); m.set(info.peer, info);
 };
+const infoOf = (so) => ({ peer: so.id, presence: so.data.presence, guest: !so.data.username, guild: so.data.guild ? { n: so.data.guild.name, e: so.data.guild.emblem } : null });
+// what changed since the last batch, as an entry for pb:2 games (or the whole update when everything counts)
+function deltaOf(so, full) {
+  const dirty = so.data.dirty, p = so.data.presence;
+  so.data.dirty = new Set();
+  if (dirty === true || !dirty) return full;
+  const pd = {}, rm = [];
+  for (const k of dirty) { if (k in p) pd[k] = p[k]; else rm.push(k); }
+  return rm.length ? { peer: so.id, pd, _rm: rm } : { peer: so.id, pd };
+}
 // a player who leaves: drop their waiting updates, so they do not come back after the "left" message
 function unqueuePeer(sid, key, near) {
   if (near) nearBatch.get(near)?.delete(sid);
   const g = key && farBatch.get(key); if (g) for (const m of g.values()) m.delete(sid);
 }
-function emitBatch(ns, room, exceptRoom, list) {
+// one batch to everyone in a room: pb:2 games get the changes, pb:1 games the whole updates, older games one message each
+function emitBatch(ns, room, exceptRoom, fullList, deltaList = fullList) {
   const ids = ns.adapter.rooms.get(room);
-  if (!ids || !list.length) return;
-  const legacy = [];
-  for (const sid of ids) { const so = ns.sockets.get(sid); if (so && !so.data.pb && !(exceptRoom && so.rooms.has(exceptRoom))) legacy.push(so); }
+  if (!ids || !fullList.length) return;
+  const legacy = [], whole = [], skip = [];
+  for (const sid of ids) {
+    const so = ns.sockets.get(sid); if (!so) continue;
+    if (exceptRoom && so.rooms.has(exceptRoom)) continue;
+    if (!so.data.pb) legacy.push(so); else if (!so.data.pd && deltaList !== fullList) whole.push(sid);
+  }
   let to = ns.to(room);
   if (exceptRoom) to = to.except(exceptRoom);
-  if (legacy.length) to = to.except(legacy.map((so) => so.id));
-  if (legacy.length < ids.size) to.emit("peers", { p: list }); // each game skips its own entry
-  for (const so of legacy) for (const info of list) if (info.peer !== so.id) so.emit("peer", info);
+  for (const so of legacy) skip.push(so.id);
+  skip.push(...whole);
+  if (skip.length) to = to.except(skip);
+  if (legacy.length + whole.length < ids.size) to.emit("peers", { p: deltaList }); // each game skips its own entry
+  if (whole.length) ns.to(whole).emit("peers", { p: fullList });
+  for (const so of legacy) for (const info of fullList) if (info.peer !== so.id) so.emit("peer", info);
 }
 let flushN = 0;
 function flushPeers(ns) {
-  for (const [room, m] of nearBatch) { nearBatch.delete(room); emitBatch(ns, room, null, [...m.values()]); }
+  for (const [room, set] of nearBatch) {
+    nearBatch.delete(room);
+    const full = [], delta = [];
+    for (const sid of set) {
+      const so = ns.sockets.get(sid);
+      if (!so || !so.data.presence || so.data.presRoom !== room) continue;
+      const f = infoOf(so); full.push(f); delta.push(deltaOf(so, f));
+    }
+    emitBatch(ns, room, null, full, delta);
+  }
   if (++flushN % FAR_FLUSH_EVERY) return;
   for (const [key, g] of farBatch) { farBatch.delete(key); for (const [near, m] of g) emitBatch(ns, key, near || null, [...m.values()]); }
 }
@@ -255,7 +287,7 @@ function attachEmbervale(io) {
     };
     const relay = (zoneChanged) => {
       const p = socket.data.presence, near = socket.data.presRoom;
-      if (near) queueNear(near, peerInfo());
+      if (near) queueNear(near, socket.id);
       const urgent = zoneChanged || farKey(p) !== farLast;
       if (urgent || Date.now() - farAt >= FAR_EVERY_MS) { if (farTimer) { clearTimeout(farTimer); farTimer = null; } sendFar(); }
       else if (!farTimer) farTimer = setTimeout(() => { try { sendFar(); } catch { /* ignore */ } }, FAR_EVERY_MS - (Date.now() - farAt));
@@ -280,7 +312,8 @@ function attachEmbervale(io) {
     socket.on("join", (msg) => {
       try {
         leave();
-        socket.data.pb = msg?.pb === 1; // the game takes batched "peers" messages
+        socket.data.pb = msg?.pb === 1 || msg?.pb === 2; // the game takes batched "peers" messages
+        socket.data.pd = msg?.pb === 2;                   // ...and only the changes (game v2.3.127)
         const { key, n } = pickChannel(cleanRoom(msg?.room));
         if (!channels.has(key)) channels.set(key, new Set());
         channels.get(key).add(socket.id);
@@ -292,7 +325,7 @@ function attachEmbervale(io) {
           const s = ns.sockets.get(id);
           if (s && s.data.presence) peers.push({ peer: id, presence: s.data.presence, guest: !s.data.username, guild: s.data.guild ? { n: s.data.guild.name, e: s.data.guild.emblem } : null });
         }
-        socket.emit("joined", { channel: n, peers, account: socket.data.username, sim: true });
+        socket.emit("joined", { channel: n, peers, account: socket.data.username, sim: true, pd: 1 }); // pd: send us only the changes
         const wb = bosses.get(key)?.active; // tell a newcomer about a boss that is already out
         if (wb) socket.emit("wboss", { k: "up", b: wb.b, z: wb.z, left: Math.max(0, Math.round((wb.until - Date.now()) / 1000)), late: 1 });
       } catch (err) {
@@ -310,18 +343,26 @@ function attachEmbervale(io) {
       ack(typeof t === "number" ? t : 0);
     });
 
-    socket.on("presence", (presence) => {
+    socket.on("presence", (msg) => {
       try {
         const now = Date.now();
         tokens = Math.min(MAX_MSGS_PER_SEC, tokens + ((now - last) / 1000) * MAX_MSGS_PER_SEC);
         last = now;
         if (tokens < 1) return; // too chatty: drop
         tokens -= 1;
-        if (!socket.data.channel || !presence || typeof presence !== "object" || Array.isArray(presence)) return;
-        if (JSON.stringify(presence).length > MAX_PRESENCE_BYTES) return;
-        filterPresenceChat(socket, presence); // a muted player's chat is dropped; the rest is kept as report evidence
+        if (!socket.data.channel || !msg || typeof msg !== "object" || Array.isArray(msg)) return;
+        if (JSON.stringify(msg).length > MAX_PRESENCE_BYTES) return;
+        filterPresenceChat(socket, msg); // a muted player's chat is dropped; the rest is kept as report evidence
         const wasHidden = !!(socket.data.presence && socket.data.presence.hd);
-        socket.data.presence = presence;
+        let presence;
+        if (msg.pd === 1) { // only what changed: fold it into the whole update we keep
+          presence = socket.data.presence;
+          if (!presence) return; // a change with nothing to apply it to: the game sends a whole one soon
+          const dirty = socket.data.dirty instanceof Set ? socket.data.dirty : null;
+          for (const k in msg) { if (k === "pd" || k === "_rm") continue; presence[k] = msg[k]; if (dirty) dirty.add(k); }
+          if (Array.isArray(msg._rm)) for (const k of msg._rm.slice(0, 40)) { if (typeof k !== "string") continue; delete presence[k]; if (dirty) dirty.add(k); }
+          if (Object.keys(presence).length > MAX_PRESENCE_KEYS) { socket.data.presence = null; return; }
+        } else { presence = msg; socket.data.presence = presence; socket.data.dirty = true; }
         socket.data.mobDelta = presence.dz === 1;
         if (wasHidden && !presence.hd && socket.data.zoneRoom) { const sb = sims.get(socket.data.zoneRoom); if (sb) sb.forceFull = true; }
 
@@ -352,10 +393,10 @@ function attachEmbervale(io) {
         }
         // hits this player reports on the server's monsters
         const s = socket.data.zoneRoom && sims.get(socket.data.zoneRoom);
-        if (s && Array.isArray(presence.hx)) {
+        if (s && Array.isArray(msg.hx)) { // new hits come with a change of hx
           const who = { id: String(presence.id || socket.id).slice(0, 16), x: Number(presence.x) || 0, y: Number(presence.y) || 0, lv: presence.lv, rb: presence.rb === 1, j3: presence.j3 === 1, party: socket.data.partyId || null };
           let hit = false;
-          for (const h of presence.hx.slice(-24)) {
+          for (const h of msg.hx.slice(-24)) {
             if (!h || typeof h !== "object") continue;
             const i = Number(h.i);
             if (!(i > (socket.data.hxSeen || 0))) continue;

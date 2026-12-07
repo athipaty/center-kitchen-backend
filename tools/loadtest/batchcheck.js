@@ -32,6 +32,27 @@ function player(name, zone, pb) {
   ok(fromA(B).every((m) => "hx" in m.presence), "the same area never gets the slim copy");
   B.got = []; A.send(40); A.s.disconnect(); await wait(300);
   ok(fromA(B).length === 0, "an update waiting when a player leaves is dropped, so they do not come back");
-  for (const p of [B, C, F]) p.s.close();
+  // pb:2 (v2.3.127): only what changed, both ways
+  const room2 = room + "x";
+  const mk = (name, pb) => { const s = io(url + "/embervale", { transports: ["websocket"], reconnection: false }); const me = { s, got: [], seen: {} };
+    s.on("connect", () => s.emit("join", { room: room2, pb })); s.on("joined", (j) => { me.pd = j.pd; });
+    s.on("peers", (b) => { for (const m of b.p) { if (m.peer === s.id) continue; me.got.push(m); if (m.pd) { const o = me.seen[m.peer]; if (o) { Object.assign(o, m.pd); for (const k of m._rm || []) delete o[k]; } } else me.seen[m.peer] = { ...m.presence }; } });
+    s.on("peer", (m) => { me.got.push(m); me.seen[m.peer] = { ...m.presence }; }); return me; };
+  const X = mk("X", 2), Y = mk("Y", 2), Z = mk("Z", 1);
+  await wait(Number(process.env.WAIT) || 600);
+  ok(X.pd === 1, "the server says it takes changes only");
+  X.s.emit("presence", { n: "X", z: "meadow", x: 1, y: 1, lk: "abc", em: "hi", hx: [], ts: 1 });
+  Y.s.emit("presence", { n: "Y", z: "meadow", x: 5, y: 5, hx: [], ts: 1 }); Z.s.emit("presence", { n: "Z", z: "meadow", x: 9, y: 9, hx: [], ts: 1 });
+  await wait(Number(process.env.WAIT) || 300); Y.got = []; Z.got = [];
+  X.s.emit("presence", { pd: 1, x: 2, ts: 2 }); X.s.emit("presence", { pd: 1, y: 3, _rm: ["em"], ts: 3 });
+  await wait(Number(process.env.WAIT) || 300);
+  const yx = Y.got.filter((m) => m.peer === X.s.id), zx = Z.got.filter((m) => m.peer === X.s.id);
+  ok(yx.length >= 1 && yx.every((m) => m.pd && !m.presence) && !("lk" in Object.assign({}, ...yx.map((m) => m.pd))), "a pb:2 game gets only the changed fields " + JSON.stringify(yx));
+  const sy = Y.seen[X.s.id] || {};
+  ok(sy.x === 2 && sy.y === 3 && sy.lk === "abc" && !("em" in sy), "and putting them together gives the whole update " + JSON.stringify(sy));
+  ok(zx.length >= 1 && zx.at(-1).presence && zx.at(-1).presence.x === 2 && zx.at(-1).presence.y === 3 && !("em" in zx.at(-1).presence), "a pb:1 game in the same area gets whole updates");
+  const W = mk("W", 2); await wait(Number(process.env.WAIT) || 600); W.s.emit("presence", { pd: 1, x: 7, ts: 4 }); await wait(Number(process.env.WAIT) || 300);
+  ok(!(Y.seen[W.s.id]), "a change from a player the server has no whole update of is ignored");
+  for (const p of [B, C, F, X, Y, Z, W]) p.s.close();
   console.log(fails.length ? fails.length + " failed" : "all passed"); process.exit(fails.length ? 1 : 0);
 })();
