@@ -19,6 +19,7 @@ const { attachErrors } = require("./errors");
 const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
 const { attachVoice } = require("./voice");
+const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
 const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta } = require("./netpack");
 
 const CHANNEL_CAP = 40;
@@ -261,6 +262,7 @@ function attachEmbervale(io) {
   setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
   startGuildWar(ns); // the evening guild war over Emberkeep
+  startMonitor(io, ns); // server health for the admin window, and the full-house limit
 
   // Logging in is optional: guests can play too (their progress stays on their device).
   // A banned account is turned away (the message starts with "banned:" so the game shows it and does not fall back).
@@ -270,6 +272,8 @@ function attachEmbervale(io) {
     if (token) {
       try { socket.data.username = verifyEmbervaleToken(token).username; } catch { /* expired token: play as guest */ }
     }
+    const full = fullHouse(socket.data.username); // launch day: a friendly "busy" instead of a slow game for everyone
+    if (full) return next(new Error(full));
     try {
       const banned = await loadModeration(socket);
       if (banned) return next(new Error(banned));
@@ -279,6 +283,7 @@ function attachEmbervale(io) {
 
   ns.on("connection", (socket) => {
     attachSocial(socket, ns); // whispers, parties, friends
+    attachMonitor(socket);    // admin window: the "Server" tab
     attachTrade(socket, ns);  // trading and player shops
     attachMarket(socket, ns); // the market board (sell to players who are offline)
     attachGuild(socket, ns);  // guilds (accounts only)
