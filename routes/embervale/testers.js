@@ -3,6 +3,7 @@
 //  POST   /testers       sign up (anyone; one entry per email, signing up again just updates it)
 //  GET    /testers       the list (admins only)
 //  DELETE /testers/:id   remove someone (admins only)
+//  DELETE /testers       remove everyone, after the test (admins only)
 const express = require("express");
 const mongoose = require("mongoose");
 const rateLimit = require("express-rate-limit");
@@ -38,6 +39,11 @@ router.get("/testers", requireEmbervaleAuth, adminOnly, async (req, res) => {
     const list = await EmberTester.find({}).sort({ at: 1 }).lean();
     res.json({ testers: list.map(t => ({ id: String(t._id), email: t.email, name: t.name, user: t.user, at: t.at })) });
   } catch { res.status(500).json({ error: "Could not load the list" }); }
+});
+
+router.delete("/testers", requireEmbervaleAuth, adminOnly, async (req, res) => {
+  try { const r = await EmberTester.deleteMany({}); res.json({ ok: true, removed: r.deletedCount || 0 }); }
+  catch { res.status(500).json({ error: "Could not remove" }); }
 });
 
 router.delete("/testers/:id", requireEmbervaleAuth, adminOnly, async (req, res) => {
