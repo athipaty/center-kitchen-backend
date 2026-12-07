@@ -8,8 +8,8 @@ sleep 2; start=0; core=1
 for total in ${STEPS:-100 250 500 750 1000 1250 1500}; do
   add=$((total-start)); echo "$(date +%s%3N) step $total" >> "$OUT/steps.log"
   # split the new bots over the three bot cores
-  for c in 1 2 3; do n=$(( add/3 + (c<=add%3 ? 1 : 0) )); [ $n -gt 0 ] && { taskset -c $c node tools/loadtest/bots.js http://127.0.0.1:$PORT $n $((start)) 15 > "$OUT/bots-$total-$c.log" 2>&1 & }; start=$((start+n)); done
+  for c in 1 2 3; do n=$(( add/3 + (c<=add%3 ? 1 : 0) )); [ $n -gt 0 ] && { taskset -c $c node tools/loadtest/bots.js http://127.0.0.1:$PORT $n $((start)) 15 > "$OUT/bots-$total-$c.log" 2>&1 & PIDS="$PIDS $!"; }; start=$((start+n)); done
   sleep $STEP_S
 done
 echo "$(date +%s%3N) end" >> "$OUT/steps.log"
-pkill -f tools/loadtest/bots.js; kill $SRV
+kill $PIDS $SRV 2>/dev/null; true

@@ -22,7 +22,7 @@ function bot(k) {
   const s = io(url + "/embervale", { transports: ["websocket"], reconnection: false });
   const me = { zone: pickZone(FIRST + k), x: 600 + Math.random() * 1200, y: 500 + Math.random() * 800, mode: "idle", until: 0, hx: [], hi: 0, chat: [], ci: 0, mobs: null, tgt: -1 };
   let timer = null;
-  s.on("connect", () => { stats.conn++; s.io.engine.on("data", (d) => { stats.bytes += d.length || d.byteLength || 0; }); s.emit("join", { room: "world", ...(process.env.LEGACY ? {} : { pb: process.env.PB1 ? 1 : 2 }) }); });
+  s.on("connect", () => { stats.conn++; s.io.engine.on("data", (d) => { stats.bytes += d.length || d.byteLength || 0; }); s.emit("join", { room: "world", ...(process.env.LEGACY ? {} : { pb: process.env.PB1 ? 1 : process.env.PB2 ? 2 : 3 }) }); });
   s.on("connect_error", () => { stats.errs++; });
   s.on("disconnect", () => { stats.conn--; stats.drops++; clearTimeout(timer); });
   let srvDelta = false, prev = null, fullAt = 0;
@@ -33,7 +33,7 @@ function bot(k) {
     const ts = p && p.ts; if (ts) (p.z === me.zone ? stats.delays : stats.far).push(Date.now() - ts); };
   s.on("left", (m) => m && seen.delete(m.peer));
   s.on("peer", (m) => { stats.recv++; onPeer(m); });
-  s.on("peers", (b) => { stats.recv++; if (b && Array.isArray(b.p)) for (const m of b.p) onPeer(m); });
+  s.on("peers", (b) => { stats.recv++; if (b && Array.isArray(b.p)) for (const m of b.p) { if (b.f === 1 && m.presence && m.presence.z === me.zone && seen.has(m.peer)) continue; onPeer(m); } });
   s.on("mobs", (m) => { stats.recv++; if (m && Array.isArray(m.mb) && m.z === me.zone) me.mobs = m.mb; });
   for (const ev of ["wboss", "chat", "party", "joined"]) s.on(ev, () => { stats.recv++; });
   setInterval(() => { const t = Date.now(); s.emit("pingc", t, (b) => { if (typeof b === "number") stats.pings.push(Date.now() - b); }); }, 2000 + Math.random() * 500);
@@ -47,7 +47,7 @@ function bot(k) {
     }
     if (Math.random() < 0.004) { me.chat.push({ i: ++me.ci, t: "hello from the load test " + me.ci }); if (me.chat.length > 3) me.chat.shift(); }
     const walking = me.mode !== "idle";
-    const pres = { v: 1, dz: 1, n: "Bot" + (FIRST + k), c: CLS[k % CLS.length], z: me.zone, x: Math.round(me.x), y: Math.round(me.y), f: 1, b: 0, lk: "a3b2c1d0e4", rb: 0, j3: 0, bt: 0,
+    const pres = { v: 1, dz: process.env.PB1 || process.env.LEGACY ? 1 : 2, n: "Bot" + (FIRST + k), c: CLS[k % CLS.length], z: me.zone, x: Math.round(me.x), y: Math.round(me.y), f: 1, b: 0, lk: "a3b2c1d0e4", rb: 0, j3: 0, bt: 0,
       lv: 20 + (k % 60), pg: 60, mv: walking ? 1 : 0, sp: 150, ...(walking ? { vx: 120, vy: -40, wp: [[Math.round(me.x + 80), Math.round(me.y - 20)]] } : {}), st: 0, d: 0,
       w: "sword3", h: "ribbon", fg: null, mg: null, sh: "boots2", ar: "mail2", hp: 87, mh: 2400, df: 60, fl: 90, ch: me.chat, em: null, id, zt: 0, vd: null, hd: 0,
       hx: me.mode === "fight" ? me.hx : [], ...(me.tgt >= 0 && me.mode === "fight" ? { tg: me.tgt } : {}), ti: "Wanderer", ts: Date.now() };

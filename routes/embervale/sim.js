@@ -32,6 +32,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const sface = (dx, dy) => (dx - dy < 0 ? -1 : 1);
 const MAX_EVENTS = 32;
+const FAR_PX = 1100; // farther than this from every player (on both axes' worst case): a resting monster rests
 // (game v2.0.0) water can be waded, slowly, by players and monsters alike; lava (these regions) still cannot
 const LAVA_ZONES = new Set(["crypt", "keep", "caldera", "molten1", "molten2", "molten3", "barrens"]);
 const WADE_SLOW = 0.55;
@@ -238,7 +239,14 @@ class ZoneSim {
     if (this.wb && this.wb.dead && this.now >= this.wbClearAt) this.removeBoss(); // a fallen boss stays a moment so everyone sees it fall
     // a player whose game is in the background (switched tab or app) cannot react, so monsters leave them alone
     const targets = players.filter((p) => !p.dead && !p.away);
-    for (const m of this.mobs) this.updateMob(m, dt, targets);
+    // (game v2.3.128) a monster resting far from every player (more than a screen away) is only looked at every 10th
+    // tick: nobody can see it wander, and running every monster of a big region 10 times a second was a large part of
+    // the server's work. It wakes the moment a player comes within reach; fights, returns and respawns run every tick.
+    this.tn = (this.tn || 0) + 1;
+    for (const m of this.mobs) {
+      if (!m.dead && m.state === "idle" && (this.tn + m.idx) % 10 && !players.some((p) => Math.abs(p.x - m.x) < FAR_PX && Math.abs(p.y - m.y) < FAR_PX)) continue;
+      this.updateMob(m, dt, targets);
+    }
   }
 
   updateMob(m, dt, T) {

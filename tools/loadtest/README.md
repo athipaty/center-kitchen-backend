@@ -62,3 +62,23 @@ get only the changes of the other players in their area. `batchcheck.js` covers 
 | 1500 | full | 402 ms | 30,200 | 30.2 MB/s | 301 ms | 275 ms |
 
 Everyone got in up to about 1,600 players (was ~1,100). Most of the data now is the monsters' messages.
+
+## Fourth run: lighter monster work and one far batch (game v2.3.128)
+
+- Monsters resting more than a screen away from every player are only looked at every 10th tick.
+- Monster events (attacks, deaths, loot) go out once each (en:1) instead of the last 32 again in every message.
+- Counting messages showed the real cost: at ~500 players, 18,000 player-update messages a second against 3,700
+  monster ones, because the slim copies of players in other areas went out as one message per area. pb:3 games get
+  them all in one message per channel 4 times a second.
+
+| players | CPU | loop delay p99 | msgs out/s | data out | update delay p95 | ping p95 |
+|---|---|---|---|---|---|---|
+| 100 | 16% | 14 ms | 2,500 | 2.3 MB/s | 49 ms | 3 ms |
+| 250 | 32% | 25 ms | 6,600 | 6.4 MB/s | 49 ms | 8 ms |
+| 500 | 58% | 49 ms | 13,100 | 13.3 MB/s | 52 ms | 27 ms |
+| 750 | 83% | 85 ms | 16,200 | 19.4 MB/s | 100 ms | 48 ms |
+| 1000 | 97% | 146 ms | 16,500 | 25.4 MB/s | 200 ms | 126 ms |
+| 1500 | full | 262 ms | 14,700 | 29.6 MB/s | 176 ms | 182 ms |
+
+Messages are about half of the third run; about 1,600 players still get in. What is left is mostly the data itself
+(~25 MB/s at 1,000 players) and garbage collection.

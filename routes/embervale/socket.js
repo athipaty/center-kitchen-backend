@@ -74,21 +74,26 @@ function unqueuePeer(sid, key, near) {
   const g = key && farBatch.get(key); if (g) for (const m of g.values()) m.delete(sid);
 }
 // one batch to everyone in a room: pb:2 games get the changes, pb:1 games the whole updates, older games one message each
-function emitBatch(ns, room, exceptRoom, fullList, deltaList = fullList) {
+// (skipPf: leave out pb:3 games, which got their own message)
+function emitBatch(ns, room, exceptRoom, fullList, deltaList = fullList, skipPf = false) {
   const ids = ns.adapter.rooms.get(room);
   if (!ids || !fullList.length) return;
   const legacy = [], whole = [], skip = [];
+  let modern = 0;
   for (const sid of ids) {
     const so = ns.sockets.get(sid); if (!so) continue;
     if (exceptRoom && so.rooms.has(exceptRoom)) continue;
-    if (!so.data.pb) legacy.push(so); else if (!so.data.pd && deltaList !== fullList) whole.push(sid);
+    if (skipPf && so.data.pf) skip.push(sid);
+    else if (!so.data.pb) legacy.push(so); else if (!so.data.pd && deltaList !== fullList) whole.push(sid); else modern++;
   }
-  let to = ns.to(room);
-  if (exceptRoom) to = to.except(exceptRoom);
-  for (const so of legacy) skip.push(so.id);
-  skip.push(...whole);
-  if (skip.length) to = to.except(skip);
-  if (legacy.length + whole.length < ids.size) to.emit("peers", { p: deltaList }); // each game skips its own entry
+  if (modern) {
+    let to = ns.to(room);
+    if (exceptRoom) to = to.except(exceptRoom);
+    for (const so of legacy) skip.push(so.id);
+    skip.push(...whole);
+    if (skip.length) to = to.except(skip);
+    to.emit("peers", { p: deltaList }); // each game skips its own entry
+  }
   if (whole.length) ns.to(whole).emit("peers", { p: fullList });
   for (const so of legacy) for (const info of fullList) if (info.peer !== so.id) so.emit("peer", info);
 }
@@ -105,7 +110,16 @@ function flushPeers(ns) {
     emitBatch(ns, room, null, full, delta);
   }
   if (++flushN % FAR_FLUSH_EVERY) return;
-  for (const [key, g] of farBatch) { farBatch.delete(key); for (const [near, m] of g) emitBatch(ns, key, near || null, [...m.values()]); }
+  for (const [key, g] of farBatch) {
+    farBatch.delete(key);
+    // (game v2.3.128, pb:3) one message to the whole channel with every slim copy (f:1); each game skips the players in
+    // its own area (it has their full updates). Before, a game got one far message per other busy area, ~10 every 250 ms.
+    const ids = ns.adapter.rooms.get(key);
+    let pf = 0, other = [];
+    if (ids) for (const sid of ids) { const so = ns.sockets.get(sid); if (so && so.data.pf) pf++; else other.push(sid); }
+    if (pf) { const all = []; for (const m of g.values()) for (const v of m.values()) all.push(v); (other.length ? ns.to(key).except(other) : ns.to(key)).emit("peers", { f: 1, p: all }); }
+    if (other.length) for (const [near, m] of g) emitBatch(ns, key, near || null, [...m.values()], undefined, true);
+  }
 }
 
 // #40 world bosses: each channel gets one boss at a time, in that boss's region.
@@ -189,17 +203,19 @@ function bossTick(ns, nowMs) {
 function sendMobs(ns, key, s, force) {
   const now = Date.now(), wb = s.sim.bossState(), snap = s.sim.snapshot(), evs = s.sim.evs;
   const lastEv = evs.length ? evs[evs.length - 1].i : 0, wbKey = wb ? JSON.stringify(wb) : "";
-  const hidden = []; let allDelta = true;
+  const hidden = []; let allDelta = true, allEvNew = true;
   for (const sid of ns.adapter.rooms.get(key) || []) {
     const so = ns.sockets.get(sid); if (!so) continue;
-    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else if (!so.data.mobDelta) allDelta = false;
+    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else { if (!so.data.mobDelta) allDelta = false; if (!so.data.evNew) allEvNew = false; }
   }
   const md = !force && !s.forceFull && allDelta && s.lastSnap && now - (s.fullAt || 0) < MOB_FULL_MS ? mobDelta(s.lastSnap, snap) : null;
   let msg;
   if (!md) { msg = { z: s.zone, mb: snap, ev: evs, ...(wb ? { wb } : {}) }; s.fullAt = now; s.forceFull = false; }
   else {
     if (!md.length && lastEv === s.lastEv && wbKey === s.lastWb && now - (s.sentAt || 0) < MOB_IDLE_MS) return;
-    msg = { z: s.zone, md, ...(lastEv !== s.lastEv ? { ev: evs } : {}), ...(wb ? { wb } : {}) };
+    // (game v2.3.128, dz:2) only the events since the last message (en:1), not the last 32 again each time
+    const ev = lastEv === s.lastEv ? null : allEvNew ? evs.filter((e) => e.i > (s.lastEv || 0)) : evs;
+    msg = { z: s.zone, md, ...(ev ? { ev } : {}), ...(ev && allEvNew ? { en: 1 } : {}), ...(wb ? { wb } : {}) };
   }
   s.sentAt = now; s.lastSnap = snap; s.lastEv = lastEv; s.lastWb = wbKey;
   (hidden.length ? ns.to(key).except(hidden) : ns.to(key)).emit("mobs", msg);
@@ -312,8 +328,9 @@ function attachEmbervale(io) {
     socket.on("join", (msg) => {
       try {
         leave();
-        socket.data.pb = msg?.pb === 1 || msg?.pb === 2; // the game takes batched "peers" messages
-        socket.data.pd = msg?.pb === 2;                   // ...and only the changes (game v2.3.127)
+        socket.data.pb = msg?.pb >= 1 && msg?.pb <= 3; // the game takes batched "peers" messages
+        socket.data.pd = msg?.pb === 2 || msg?.pb === 3; // ...and only the changes (game v2.3.127)
+        socket.data.pf = msg?.pb === 3;                   // ...and one far message for the whole channel (game v2.3.128)
         const { key, n } = pickChannel(cleanRoom(msg?.room));
         if (!channels.has(key)) channels.set(key, new Set());
         channels.get(key).add(socket.id);
@@ -363,7 +380,8 @@ function attachEmbervale(io) {
           if (Array.isArray(msg._rm)) for (const k of msg._rm.slice(0, 40)) { if (typeof k !== "string") continue; delete presence[k]; if (dirty) dirty.add(k); }
           if (Object.keys(presence).length > MAX_PRESENCE_KEYS) { socket.data.presence = null; return; }
         } else { presence = msg; socket.data.presence = presence; socket.data.dirty = true; }
-        socket.data.mobDelta = presence.dz === 1;
+        socket.data.mobDelta = presence.dz === 1 || presence.dz === 2;
+        socket.data.evNew = presence.dz === 2; // takes monster events once each (en:1)
         if (wasHidden && !presence.hd && socket.data.zoneRoom) { const sb = sims.get(socket.data.zoneRoom); if (sb) sb.forceFull = true; }
 
         // keep the socket in a per-region room so it gets that region's monster updates
