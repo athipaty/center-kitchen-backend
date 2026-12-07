@@ -3,7 +3,7 @@
 # Steps add players every STEP_S seconds: 100, 250, 500, 750, 1000, 1250, 1500. Logs go to $OUT (default ./out).
 cd "$(dirname "$0")/../.."
 OUT=${OUT:-tools/loadtest/out}; STEP_S=${STEP_S:-45}; PORT=${PORT:-4100}; mkdir -p "$OUT"; rm -f "$OUT"/*.log
-taskset -c 0 node tools/loadtest/server.js $PORT > "$OUT/server.log" 2>&1 & SRV=$!
+EMBER_MAX_PLAYERS=${EMBER_MAX_PLAYERS:-100000} EMBER_LAG_BUSY_MS=${EMBER_LAG_BUSY_MS:-100000} taskset -c 0 node tools/loadtest/server.js $PORT > "$OUT/server.log" 2>&1 & SRV=$!
 sleep 2; start=0; core=1
 for total in ${STEPS:-100 250 500 750 1000 1250 1500}; do
   add=$((total-start)); echo "$(date +%s%3N) step $total" >> "$OUT/steps.log"
