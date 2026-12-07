@@ -29,3 +29,20 @@ players who got in.
 
 From about 775 players new players could not connect at all. Where the CPU went at 450 players: sending each message
 as its own network write (25%) plus garbage collection and socket.io encoding (~25%); the monsters ~13%.
+
+## Second run: batched player updates (game v2.3.126)
+
+Each area's player updates now go out together, one "peers" message about 20 times a second, instead of one message
+per update. Check the batching itself with `node tools/loadtest/batchcheck.js` against a running load-test server.
+
+| players | CPU | loop delay p99 | msgs out/s | data out | update delay p95 | ping p95 |
+|---|---|---|---|---|---|---|
+| 100 | 18% | 17 ms | 4,300 | 3.6 MB/s | 50 ms | 5 ms |
+| 250 | 40% | 31 ms | 11,000 | 9.6 MB/s | 50 ms | 14 ms |
+| 500 | 76% | 90 ms | 20,400 | 19.6 MB/s | 91 ms | 49 ms |
+| 750 | 89% | 182 ms | 23,800 | 27.5 MB/s | 187 ms | 142 ms |
+| 1000 | 91% | 327 ms | 24,800 | 31.7 MB/s | 276 ms | 266 ms |
+
+Everyone got in up to about 1,100 players (was 775). The update delay at low load is now up to 50 ms (the batch wait).
+Where the CPU goes at 750 players now: the monsters and their messages ~40%, player batches ~14%, garbage collection
+~14%. Next: send only what changed in each update (smaller batches, less garbage) and lighter monster messages.

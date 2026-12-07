@@ -3,6 +3,7 @@
 // Each bot joins the "world" room, goes to an area (about a third in town, some in the capital, the rest spread over
 // the fields), and switches every 10-30 s between standing (2 updates a second), walking (8) and fighting (12.5,
 // with hits on the server's monsters). It sends the same update the game sends (about 0.5 KB) and sometimes chats.
+// It asks for batched updates (pb:1, game v2.3.126+); LEGACY=1 joins like older games (one message per update).
 // Every 5 s it prints: bots connected, messages and data received, how late other players' updates arrive
 // in the same area (sent -> received, same machine clock; players elsewhere get a slim copy up to 1 s later by design), the ping round trip, disconnects, and this process's own event loop delay.
 const { io } = require("socket.io-client");
@@ -20,11 +21,13 @@ function bot(k) {
   const s = io(url + "/embervale", { transports: ["websocket"], reconnection: false });
   const me = { zone: pickZone(FIRST + k), x: 600 + Math.random() * 1200, y: 500 + Math.random() * 800, mode: "idle", until: 0, hx: [], hi: 0, chat: [], ci: 0, mobs: null, tgt: -1 };
   let timer = null;
-  s.on("connect", () => { stats.conn++; s.io.engine.on("data", (d) => { stats.bytes += d.length || d.byteLength || 0; }); s.emit("join", { room: "world" }); });
+  s.on("connect", () => { stats.conn++; s.io.engine.on("data", (d) => { stats.bytes += d.length || d.byteLength || 0; }); s.emit("join", { room: "world", ...(process.env.LEGACY ? {} : { pb: 1 }) }); });
   s.on("connect_error", () => { stats.errs++; });
   s.on("disconnect", () => { stats.conn--; stats.drops++; clearTimeout(timer); });
   s.on("joined", () => tick());
-  s.on("peer", (m) => { stats.recv++; const p = m && m.presence, ts = p && p.ts; if (ts) (p.z === me.zone ? stats.delays : stats.far).push(Date.now() - ts); });
+  const onPeer = (m) => { const p = m && m.presence, ts = p && p.ts; if (ts && m.peer !== s.id) (p.z === me.zone ? stats.delays : stats.far).push(Date.now() - ts); };
+  s.on("peer", (m) => { stats.recv++; onPeer(m); });
+  s.on("peers", (b) => { stats.recv++; if (b && Array.isArray(b.p)) for (const m of b.p) onPeer(m); });
   s.on("mobs", (m) => { stats.recv++; if (m && Array.isArray(m.mb) && m.z === me.zone) me.mobs = m.mb; });
   for (const ev of ["left", "wboss", "chat", "party", "joined"]) s.on(ev, () => { stats.recv++; });
   setInterval(() => { const t = Date.now(); s.emit("pingc", t, (b) => { if (typeof b === "number") stats.pings.push(Date.now() - b); }); }, 2000 + Math.random() * 500);

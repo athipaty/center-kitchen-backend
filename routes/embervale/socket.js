@@ -39,6 +39,43 @@ const slimPresence = (p) => { const o = {}; for (const k in p) if (!FAR_DROP.inc
 const chatMark = (p) => { const ch = Array.isArray(p.ch) ? p.ch : []; const m = ch[ch.length - 1]; return m && typeof m === "object" ? String(m.i) : ""; };
 const farKey = (p) => [p.z, p.n, p.lv, p.c, p.d ? 1 : 0, p.lk, p.vd, chatMark(p)].join("|");
 
+// Batched player updates (game v2.3.126). Before, every update went out at once as its own "peer" message to every
+// player in the area: about 31,000 sends a second at 450 players, half the server's time (tools/loadtest). Now the
+// latest update of each player waits up to 50 ms and everyone in the area gets one "peers" message with all of them;
+// the slim copies for the rest of the channel go out every 250 ms (they were already up to 1 s behind by design).
+// Games that did not ask for batches (join without pb:1, an older version still open) get the old single messages.
+const PEER_FLUSH_MS = 50;
+const FAR_FLUSH_EVERY = 5; // far batches every 5th flush: 250 ms
+const nearBatch = new Map(); // "room:channel@zone" -> Map(peer id -> info)
+const farBatch = new Map();  // "room:channel" -> Map(the sender's presence room or "" -> Map(peer id -> info))
+const queueNear = (room, info) => { let m = nearBatch.get(room); if (!m) nearBatch.set(room, (m = new Map())); m.set(info.peer, info); };
+const queueFar = (key, near, info) => {
+  let g = farBatch.get(key); if (!g) farBatch.set(key, (g = new Map()));
+  let m = g.get(near || ""); if (!m) g.set(near || "", (m = new Map())); m.set(info.peer, info);
+};
+// a player who leaves: drop their waiting updates, so they do not come back after the "left" message
+function unqueuePeer(sid, key, near) {
+  if (near) nearBatch.get(near)?.delete(sid);
+  const g = key && farBatch.get(key); if (g) for (const m of g.values()) m.delete(sid);
+}
+function emitBatch(ns, room, exceptRoom, list) {
+  const ids = ns.adapter.rooms.get(room);
+  if (!ids || !list.length) return;
+  const legacy = [];
+  for (const sid of ids) { const so = ns.sockets.get(sid); if (so && !so.data.pb && !(exceptRoom && so.rooms.has(exceptRoom))) legacy.push(so); }
+  let to = ns.to(room);
+  if (exceptRoom) to = to.except(exceptRoom);
+  if (legacy.length) to = to.except(legacy.map((so) => so.id));
+  if (legacy.length < ids.size) to.emit("peers", { p: list }); // each game skips its own entry
+  for (const so of legacy) for (const info of list) if (info.peer !== so.id) so.emit("peer", info);
+}
+let flushN = 0;
+function flushPeers(ns) {
+  for (const [room, m] of nearBatch) { nearBatch.delete(room); emitBatch(ns, room, null, [...m.values()]); }
+  if (++flushN % FAR_FLUSH_EVERY) return;
+  for (const [key, g] of farBatch) { farBatch.delete(key); for (const [near, m] of g) emitBatch(ns, key, near || null, [...m.values()]); }
+}
+
 // #40 world bosses: each channel gets one boss at a time, in that boss's region.
 // The times can be shortened with env vars (handy for tests); the defaults suit real play.
 const num = (v, d) => (Number(v) > 0 ? Number(v) : d);
@@ -173,6 +210,7 @@ function attachEmbervale(io) {
       }
     }
   }, TICK_MS).unref();
+  setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
   startGuildWar(ns); // the evening guild war over Emberkeep
 
@@ -213,11 +251,11 @@ function attachEmbervale(io) {
       if (!p || !key) return;
       farLast = farKey(p);
       const near = socket.data.presRoom;
-      (near ? socket.to(key).except(near) : socket.to(key)).emit("peer", peerInfo(slimPresence(p)));
+      queueFar(key, near, peerInfo(slimPresence(p)));
     };
     const relay = (zoneChanged) => {
       const p = socket.data.presence, near = socket.data.presRoom;
-      if (near) socket.to(near).emit("peer", peerInfo());
+      if (near) queueNear(near, peerInfo());
       const urgent = zoneChanged || farKey(p) !== farLast;
       if (urgent || Date.now() - farAt >= FAR_EVERY_MS) { if (farTimer) { clearTimeout(farTimer); farTimer = null; } sendFar(); }
       else if (!farTimer) farTimer = setTimeout(() => { try { sendFar(); } catch { /* ignore */ } }, FAR_EVERY_MS - (Date.now() - farAt));
@@ -229,6 +267,7 @@ function attachEmbervale(io) {
       if (!key) return;
       const set = channels.get(key);
       if (set) { set.delete(socket.id); if (!set.size) channels.delete(key); }
+      unqueuePeer(socket.id, key, socket.data.presRoom);
       socket.leave(key);
       socket.to(key).emit("left", { peer: socket.id });
       socket.data.channel = null;
@@ -241,6 +280,7 @@ function attachEmbervale(io) {
     socket.on("join", (msg) => {
       try {
         leave();
+        socket.data.pb = msg?.pb === 1; // the game takes batched "peers" messages
         const { key, n } = pickChannel(cleanRoom(msg?.room));
         if (!channels.has(key)) channels.set(key, new Set());
         channels.get(key).add(socket.id);
