@@ -9,6 +9,7 @@ const { errorsRouter } = require("./errors");
 const { leaderboardRouter } = require("./leaderboard");
 const { feedbackRouter } = require("./feedback");
 const { newsRouter } = require("./news");
+const { testersRouter } = require("./testers");
 
 const USERNAME_RE = /^[a-z0-9_]{3,16}$/;
 const MAX_SAVE_BYTES = 200_000;
@@ -190,6 +191,8 @@ router.use(leaderboardRouter);
 router.use(feedbackRouter);
 // News on the gate arch between Hearthvale and Aurelmark (routes/embervale/news.js)
 router.use(newsRouter);
+// Android closed-test sign-ups, private to admins (routes/embervale/testers.js)
+router.use(testersRouter);
 
 // Public: how many players are connected (for a landing page or the title screen).
 router.get("/status", (req, res) => res.json({ online: onlineCount() }));
