@@ -17,11 +17,11 @@ function player(name, zone, pb) {
 }
 (async () => {
   const A = player("A", "meadow", true), B = player("B", "meadow", true), C = player("C", "meadow", false), F = player("F", "town", true);
-  await wait(600);
-  for (const p of [A, B, C, F]) p.send(1); await wait(400);
+  await wait(Number(process.env.WAIT) || 600);
+  for (const p of [A, B, C, F]) p.send(1); await wait(Number(process.env.WAIT) || 400);
   for (const p of [A, B, C, F]) p.got = [], p.batches = 0, p.singles = 0;
   for (let i = 0; i < 10; i++) { A.send(10 + i); await wait(10); } // 10 updates in 100 ms
-  await wait(200);
+  await wait(Number(process.env.WAIT) || 200);
   const fromA = (p) => p.got.filter((m) => m.peer === A.s.id);
   ok(B.batches >= 1 && B.batches <= 4 && fromA(B).length <= 4 && fromA(B).at(-1).presence.x === 19, `a batch game gets A's updates in a few batches, the latest last (${B.batches} batches, x=${fromA(B).at(-1)?.presence.x})`);
   ok(C.batches === 0 && C.singles >= 1 && fromA(C).at(-1).presence.x === 19, `an older game still gets single "peer" messages (${C.singles})`);
