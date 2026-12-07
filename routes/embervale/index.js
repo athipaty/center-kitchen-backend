@@ -8,6 +8,7 @@ const { onlineCount } = require("./socket");
 const { errorsRouter } = require("./errors");
 const { leaderboardRouter } = require("./leaderboard");
 const { feedbackRouter } = require("./feedback");
+const { newsRouter } = require("./news");
 
 const USERNAME_RE = /^[a-z0-9_]{3,16}$/;
 const MAX_SAVE_BYTES = 200_000;
@@ -187,6 +188,8 @@ router.use(errorsRouter);
 router.use(leaderboardRouter);
 // Feedback notes from players (routes/embervale/feedback.js)
 router.use(feedbackRouter);
+// News on the gate arch between Hearthvale and Aurelmark (routes/embervale/news.js)
+router.use(newsRouter);
 
 // Public: how many players are connected (for a landing page or the title screen).
 router.get("/status", (req, res) => res.json({ online: onlineCount() }));
