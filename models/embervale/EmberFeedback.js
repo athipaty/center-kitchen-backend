@@ -11,6 +11,7 @@ const replySchema = new mongoose.Schema(
     text: { type: String, default: "" },
     at: { type: Date, default: Date.now },
     edited: { type: Date, default: null },
+    tr: { type: { to: String, text: String, src: String }, default: null }, // (game v2.3.112) the translation into the other language (utils/embervale/translate.js); src = the text it was made from
   },
   { versionKey: false }
 );
@@ -23,6 +24,7 @@ const emberFeedbackSchema = new mongoose.Schema(
     at: { type: Date, default: Date.now },
     edited: { type: Date, default: null },
     replies: { type: [replySchema], default: [] },
+    tr: { type: { to: String, text: String, src: String }, default: null }, // (game v2.3.112) the translation into the other language (utils/embervale/translate.js); src = the text it was made from
   },
   { versionKey: false }
 );
