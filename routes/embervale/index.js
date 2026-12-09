@@ -11,6 +11,7 @@ const { leaderboardRouter } = require("./leaderboard");
 const { feedbackRouter } = require("./feedback");
 const { newsRouter } = require("./news");
 const { testersRouter } = require("./testers");
+const { deleteAccountData } = require("./accountdelete");
 
 const USERNAME_RE = /^[a-z0-9_]{3,16}$/;
 const MAX_SAVE_BYTES = 200_000;
@@ -40,6 +41,9 @@ function readCredentials(body) {
 
 const session = (acct) => ({ token: signEmbervaleToken({ id: String(acct._id), username: acct.username }), username: acct.username });
 
+// optional Google sign-in: GET /google-config, POST /google, POST /google/link
+router.use(require("./google").googleRouter({ authLimiter, session, USERNAME_RE }));
+
 router.post("/register", authLimiter, async (req, res) => {
   try {
     const c = readCredentials(req.body);
@@ -58,6 +62,7 @@ router.post("/login", authLimiter, async (req, res) => {
     const c = readCredentials(req.body);
     if (c.error) return res.status(400).json({ error: "Wrong username or password" });
     const acct = await EmberAccount.findOne({ username: c.username });
+    if (acct && !acct.passwordHash) return res.status(401).json({ error: "This account uses Google sign-in. Tap \"Sign in with Google\"." });
     if (!acct || !(await bcrypt.compare(c.password, acct.passwordHash))) return res.status(401).json({ error: "Wrong username or password" });
     res.json(session(acct));
   } catch {
@@ -80,7 +85,7 @@ const NO_ACCOUNT = { error: "Account not found. Please log in again." };
 // Every slot in short (for the character select screen) plus the shared storage.
 router.get("/characters", requireEmbervaleAuth, async (req, res) => {
   try {
-    const proj = { username: 1, storage: 1, storageRev: 1 };
+    const proj = { username: 1, storage: 1, storageRev: 1, googleSub: 1 };
     // only the few fields the list shows are read, not each whole save (bag, storage, quests...): much less to load
     for (let n = 0; n < CHAR_SLOTS; n++) {
       for (const f of ["name", "lv", "jl", "cls", "look", "reborn", "zone", "ward"]) proj[charField(n) + ".p." + f] = 1;
@@ -93,7 +98,7 @@ router.get("/characters", requireEmbervaleAuth, async (req, res) => {
       const c = acct[charField(n)], p = c && c.p;
       slots.push(p ? { name: p.name, lv: p.lv, jl: p.jl, cls: p.cls, look: p.look, reborn: p.reborn, zone: p.zone, ward: p.ward || null, savedAt: acct[savedField(n)] ?? null } : null);
     }
-    res.json({ username: acct.username, slots, storage: acct.storage ?? null, storageRev: acct.storageRev || 0 });
+    res.json({ username: acct.username, google: !!acct.googleSub, slots, storage: acct.storage ?? null, storageRev: acct.storageRev || 0 });
   } catch {
     res.status(500).json({ error: "Could not load your characters" });
   }
@@ -178,18 +183,9 @@ router.post("/account/delete", authLimiter, async (req, res) => {
     if (c.error) return res.status(400).json({ error: "Wrong username or password" });
     if (req.body?.confirm !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm" });
     const acct = await EmberAccount.findOne({ username: c.username });
+    if (acct && !acct.passwordHash) return res.status(401).json({ error: "This account uses Google sign-in. Tap \"Sign in with Google\"." });
     if (!acct || !(await bcrypt.compare(c.password, acct.passwordHash))) return res.status(401).json({ error: "Wrong username or password" });
-    const EmberGuild = require("../../models/embervale/EmberGuild");
-    const { EmberListing, EmberPurse } = require("../../models/embervale/EmberMarket");
-    for (const g of await EmberGuild.find({ "members.u": c.username })) {
-      g.members = g.members.filter((m) => m.u !== c.username);
-      if (!g.members.length) { await EmberGuild.deleteOne({ _id: g._id }); continue; }
-      if (!g.members.some((m) => m.rank === "leader")) (g.members.find((m) => m.rank === "officer") || g.members[0]).rank = "leader";
-      await g.save();
-    }
-    await EmberListing.deleteMany({ seller: c.username });
-    await EmberPurse.deleteMany({ seller: c.username });
-    await EmberAccount.deleteOne({ _id: acct._id });
+    await deleteAccountData(acct);
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: "Could not delete the account" });

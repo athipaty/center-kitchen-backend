@@ -5,7 +5,10 @@ const mongoose = require("mongoose");
 const emberAccountSchema = new mongoose.Schema(
   {
     username: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    passwordHash: { type: String, required: true },
+    // empty for an account made with Google sign-in (it logs in with Google only, until linked otherwise)
+    passwordHash: { type: String, default: "" },
+    // Google sign-in (routes/embervale/google.js): the Google account's id ("sub"); no email or name is kept
+    googleSub: { type: String, default: undefined, index: { unique: true, sparse: true } },
     // The game's own save format ({ v: 1, p: {...} }), written by the client.
     // Validated for shape and size in routes/embervale/index.js.
     character: { type: mongoose.Schema.Types.Mixed, default: null },
