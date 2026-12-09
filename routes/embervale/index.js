@@ -5,6 +5,7 @@ const router = express.Router();
 const EmberAccount = require("../../models/embervale/EmberAccount");
 const { signEmbervaleToken, requireEmbervaleAuth } = require("../../utils/embervaleAuth");
 const { onlineCount } = require("./socket");
+const { reviewSave, mode: saveCheckMode } = require("./savecheck");
 const { errorsRouter } = require("./errors");
 const { leaderboardRouter } = require("./leaderboard");
 const { feedbackRouter } = require("./feedback");
@@ -126,7 +127,16 @@ router.put("/character", requireEmbervaleAuth, saveLimiter, async (req, res) => 
       return res.status(400).json({ error: "Not a valid storage" });
     if (JSON.stringify(save).length + (storage ? JSON.stringify(storage).length : 0) > MAX_SAVE_BYTES)
       return res.status(413).json({ error: "Save is too large" });
-    const set = { [charField(n)]: save, [savedField(n)]: new Date() };
+    // (anti-cheat step 1) look at this save next to the stored one; only a few fields of the stored one are read
+    if (saveCheckMode() !== "off") {
+      const f = charField(n), proj = { username: 1, ckGold: 1, [savedField(n)]: 1 };
+      for (const k of ["name", "lv", "gold", "reborn"]) proj[`${f}.p.${k}`] = 1;
+      const acct = await EmberAccount.findById(req.ember.id, proj).lean();
+      if (!acct) return res.status(401).json(NO_ACCOUNT);
+      const { refuse } = await reviewSave({ acct, n, save, storage, username: acct.username, prevSavedAt: acct[savedField(n)], prev: acct[f] });
+      if (refuse) return res.status(422).json({ error: "This save was refused: it does not look possible in the game.", refused: true, reason: refuse });
+    }
+    const set = { [charField(n)]: save, [savedField(n)]: new Date(), ckGold: 0 };
     const filter = { _id: req.ember.id };
     let rev;
     if (storage !== undefined) {

@@ -8,6 +8,7 @@ const MAX_OFFER = 10;      // items per side of a trade
 const MAX_SHOP = 12;       // listings per shop
 const MAX_GOLD = 1e9;
 
+const { creditGold } = require("./savecheck");
 const trades = new Map();  // socket id -> trade (both members point at the same object)
 const shops = new Map();   // socket id -> { title, items: Map<k, { k, e, n, price }> }
 
@@ -96,6 +97,7 @@ function attachTrade(socket, ns) {
     for (const sid of [t.a, t.b]) {
       const o = other(t, sid);
       ns.sockets.get(sid)?.emit("tradeDone", { name: nameOf(ns.sockets.get(o)), give: t.off[sid], get: t.off[o] });
+      creditGold(ns.sockets.get(sid)?.data?.username, t.off[o].gold); // (anti-cheat) gold from a trade is not a suspicious jump
     }
   });
   on("tradeCancel", () => { const t = trades.get(socket.id); if (t) closeTrade(t, `${nameOf(socket)} cancelled the trade.`); });
@@ -138,6 +140,7 @@ function attachTrade(socket, ns) {
     if (it.n <= 0) shop.items.delete(it.k);
     const gold = it.price * n;
     seller.emit("vendSold", { k: it.k, n, gold, buyer: nameOf(socket) });
+    creditGold(seller.data?.username, gold);
     socket.emit("vendBought", { e: it.stack ? { ...it.e, n } : it.e, n, gold, seller: nameOf(seller) });
     if (!shop.items.size) { shops.delete(seller.id); seller.emit("vendClosed", { reason: "Your shop sold out." }); socket.emit("vendList", null); }
     else socket.emit("vendList", listOf(seller.id));

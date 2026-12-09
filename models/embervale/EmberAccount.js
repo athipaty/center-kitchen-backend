@@ -31,6 +31,9 @@ const emberAccountSchema = new mongoose.Schema(
     banReason: { type: String, default: "" },
     // ranked arena (routes/embervale/arena.js): { r: rating, w, l, d, name: last character name }
     arena: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    // save checks (routes/embervale/savecheck.js): gold the server handed over (trades, player shops) since the last
+    // save, so that save's gold jump is not counted against the player
+    ckGold: { type: Number, default: 0 },
   },
   { timestamps: true, minimize: false }
 );
