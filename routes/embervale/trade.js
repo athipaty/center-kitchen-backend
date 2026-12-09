@@ -2,13 +2,15 @@
 // trade and only completes it when both players have locked their offer and pressed Trade,
 // and it keeps shop stock counts so two buyers can never get the same last item.
 // Every handler is wrapped and rate limited so a bad message only fails that socket.
+// (anti-cheat, v2.3.177 of the game) both need an account: what is offered or sold must be in the saved hero, and the
+// server moves it from one saved hero to the other (herobag.js), so a changed game cannot hand over what it does not have.
 const MSGS_PER_SEC = 8;
 const NEAR = 400;          // players must stand this close to trade or buy
 const MAX_OFFER = 10;      // items per side of a trade
 const MAX_SHOP = 12;       // listings per shop
 const MAX_GOLD = 1e9;
 
-const { creditGold } = require("./savecheck");
+const { slotIn, heroHolds, heroTake, heroGive } = require("./herobag");
 const trades = new Map();  // socket id -> trade (both members point at the same object)
 const shops = new Map();   // socket id -> { title, items: Map<k, { k, e, n, price }> }
 
@@ -39,7 +41,9 @@ function attachTrade(socket, ns) {
     tokens -= 1;
     return true;
   };
-  const on = (ev, fn) => socket.on(ev, (msg) => { try { if (allow()) fn(msg || {}); } catch { /* ignore bad message */ } });
+  const on = (ev, fn) => socket.on(ev, (msg) => { try { if (allow()) Promise.resolve(fn(msg || {})).catch(() => {}); } catch { /* ignore bad message */ } });
+  const NEED_ACCOUNT = "Trading and player shops need an account. Log in from the title screen.";
+  const acctOf = (s) => s?.data?.username || null;
   const error = (s, text) => s?.emit("socialError", { error: text });
 
   // ---------------- trading ----------------
@@ -59,6 +63,8 @@ function attachTrade(socket, ns) {
   on("tradeRequest", (msg) => {
     const target = ns.sockets.get(String(msg.peer));
     if (!target || target === socket || !target.data.presence) return error(socket, "That player is not here.");
+    if (!acctOf(socket)) return error(socket, NEED_ACCOUNT);
+    if (!acctOf(target)) return error(socket, `${nameOf(target)} is playing as a guest and cannot trade.`);
     if (target.data.channel !== socket.data.channel || !near(socket, target)) return error(socket, `Stand next to ${nameOf(target)} to trade.`);
     if (busy(socket)) return error(socket, "Finish your current trade or close your shop first.");
     if (busy(target)) return error(socket, `${nameOf(target)} is busy.`);
@@ -70,9 +76,10 @@ function attachTrade(socket, ns) {
     const from = ns.sockets.get(String(msg.peer)), at = socket.data.tradeAsks?.get(String(msg.peer));
     socket.data.tradeAsks?.delete(String(msg.peer));
     if (!from || !at || Date.now() - at > 60_000) return error(socket, "That trade request has expired.");
+    if (!acctOf(socket) || !acctOf(from)) return error(socket, NEED_ACCOUNT);
     if (busy(socket) || busy(from)) return error(socket, "One of you is busy.");
     if (!near(socket, from)) return error(socket, `Stand next to ${nameOf(from)} to trade.`);
-    const t = { a: from.id, b: socket.id, off: { [from.id]: blankOffer(), [socket.id]: blankOffer() } };
+    const t = { a: from.id, b: socket.id, off: { [from.id]: blankOffer(), [socket.id]: blankOffer() }, user: { [from.id]: acctOf(from), [socket.id]: acctOf(socket) }, name: { [from.id]: nameOf(from), [socket.id]: nameOf(socket) } };
     trades.set(t.a, t); trades.set(t.b, t);
     sendState(t);
   });
@@ -88,23 +95,42 @@ function attachTrade(socket, ns) {
     sendState(t);
   });
   on("tradeLock", () => { const t = trades.get(socket.id); if (!t) return; t.off[socket.id].locked = true; sendState(t); });
-  on("tradeConfirm", () => {
+  // the game saves just before it sends this (with its slot); when both have pressed Trade the server moves both offers
+  // between the saved heroes, all or nothing
+  on("tradeConfirm", async (msg) => {
     const t = trades.get(socket.id);
-    if (!t || !t.off[t.a].locked || !t.off[t.b].locked) return;
+    if (!t || t.busy || !t.off[t.a].locked || !t.off[t.b].locked) return;
+    const slot = slotIn(msg.slot);
+    if (slot < 0) return error(socket, "Please reload the game to trade.");
+    t.slot = { ...(t.slot || {}), [socket.id]: slot };
     t.off[socket.id].ok = true;
     if (!(t.off[t.a].ok && t.off[t.b].ok)) { sendState(t); return; }
+    t.busy = true;
+    const ua = t.user[t.a], ub = t.user[t.b], na = t.slot[t.a], nb = t.slot[t.b];
+    const A = t.off[t.a], B = t.off[t.b];
+    if (!ua || !ub || (ua === ub && na === nb)) return closeTrade(t, "This trade cannot go ahead.");
+    const notHeld = (sid) => `${t.name[sid]}'s offer is not in their saved hero yet, so the trade was cancelled. Try again in a moment.`;
+    try {
+      if (!(await heroTake(ua, na, A.items, A.gold))) return closeTrade(t, notHeld(t.a));
+      if (!(await heroTake(ub, nb, B.items, B.gold))) { await heroGive(ua, na, A.items, A.gold); return closeTrade(t, notHeld(t.b)); }
+      await heroGive(ua, na, B.items, B.gold);
+      await heroGive(ub, nb, A.items, A.gold);
+    } catch { return closeTrade(t, "The server could not finish the trade. Try again."); }
     trades.delete(t.a); trades.delete(t.b);
     for (const sid of [t.a, t.b]) {
       const o = other(t, sid);
-      ns.sockets.get(sid)?.emit("tradeDone", { name: nameOf(ns.sockets.get(o)), give: t.off[sid], get: t.off[o] });
-      creditGold(ns.sockets.get(sid)?.data?.username, t.off[o].gold); // (anti-cheat) gold from a trade is not a suspicious jump
+      ns.sockets.get(sid)?.emit("tradeDone", { name: t.name[o], give: t.off[sid], get: t.off[o] });
     }
   });
-  on("tradeCancel", () => { const t = trades.get(socket.id); if (t) closeTrade(t, `${nameOf(socket)} cancelled the trade.`); });
+  on("tradeCancel", () => { const t = trades.get(socket.id); if (t && !t.busy) closeTrade(t, `${nameOf(socket)} cancelled the trade.`); });
 
   // ---------------- player shops ----------------
-  on("vendOpen", (msg) => {
+  // the game saves just before it sends this: everything on sale must be in the saved hero
+  on("vendOpen", async (msg) => {
     if (busy(socket)) return error(socket, "Finish your trade or close your shop first.");
+    if (!acctOf(socket)) return error(socket, NEED_ACCOUNT);
+    const slot = slotIn(msg.slot);
+    if (slot < 0) return error(socket, "Please reload the game to open a shop.");
     const items = new Map();
     let k = 0;
     for (const it of (Array.isArray(msg.items) ? msg.items : []).slice(0, MAX_SHOP)) {
@@ -115,7 +141,10 @@ function attachTrade(socket, ns) {
       items.set(++k, { k, e, n, price, stack: it.e.n !== undefined });
     }
     if (!items.size) return error(socket, "Add at least one item with a price.");
-    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items });
+    const all = [...items.values()].map((it) => (it.stack ? { ...it.e, n: it.n } : it.e));
+    if (!(await heroHolds(acctOf(socket), slot, all))) return error(socket, "Those items are not in your saved hero yet. Try again in a moment.");
+    if (busy(socket)) return;
+    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items, slot, user: acctOf(socket) });
     socket.emit("vendOpened", { keys: [...items.keys()] });
   });
   on("vendClose", () => { shops.delete(socket.id); socket.emit("vendClosed", { reason: "" }); });
@@ -129,19 +158,37 @@ function attachTrade(socket, ns) {
     if (!seller || !shops.has(seller.id) || seller.data.channel !== socket.data.channel) return error(socket, "That shop is closed.");
     socket.emit("vendList", listOf(seller.id));
   });
-  on("vendBuy", (msg) => {
+  // the buyer pays from their saved gold, the item leaves the seller's saved hero, then each gets the other's part
+  on("vendBuy", async (msg) => {
     const seller = ns.sockets.get(String(msg.peer)), shop = seller && shops.get(seller.id);
     if (!shop || seller === socket) return error(socket, "That shop is closed.");
+    if (!acctOf(socket)) return error(socket, NEED_ACCOUNT);
+    const slot = slotIn(msg.slot);
+    if (slot < 0) return error(socket, "Please reload the game to buy from shops.");
     if (!near(socket, seller)) return error(socket, `Walk up to ${nameOf(seller)}'s shop to buy.`);
     const it = shop.items.get(int(msg.k, 1e6));
-    if (!it) return error(socket, "That item has just been sold.");
-    const n = Math.max(1, Math.min(it.n, int(msg.n, 30000) || 1));
+    if (!it || it.busy) return error(socket, "That item has just been sold.");
+    const n = Math.max(1, Math.min(it.n, int(msg.n, 30000) || 1)), gold = it.price * n, e = it.stack ? { ...it.e, n } : it.e;
+    if (acctOf(socket) === shop.user && slot === shop.slot) return error(socket, "That is your own shop.");
+    it.busy = true;
+    try {
+      if (!(await heroTake(acctOf(socket), slot, [], gold))) return error(socket, "Not enough gold in your saved hero. Try again in a moment.");
+      if (!(await heroTake(shop.user, shop.slot, [e], 0))) {
+        await heroGive(acctOf(socket), slot, [], gold);
+        return error(socket, `${nameOf(seller)} no longer has that item. Try again in a moment.`);
+      }
+      await heroGive(acctOf(socket), slot, [e], 0);
+      await heroGive(shop.user, shop.slot, [], gold);
+    } finally { it.busy = false; }
+    if (shops.get(seller.id) !== shop) { // the shop closed while the sale was going through: the sale still stands
+      seller.emit("vendSold", { k: it.k, n, gold, buyer: nameOf(socket), e, closed: true });
+      socket.emit("vendBought", { e, n, gold, seller: nameOf(seller) });
+      return;
+    }
     it.n -= n;
     if (it.n <= 0) shop.items.delete(it.k);
-    const gold = it.price * n;
-    seller.emit("vendSold", { k: it.k, n, gold, buyer: nameOf(socket) });
-    creditGold(seller.data?.username, gold);
-    socket.emit("vendBought", { e: it.stack ? { ...it.e, n } : it.e, n, gold, seller: nameOf(seller) });
+    seller.emit("vendSold", { k: it.k, n, gold, buyer: nameOf(socket), e });
+    socket.emit("vendBought", { e, n, gold, seller: nameOf(seller) });
     if (!shop.items.size) { shops.delete(seller.id); seller.emit("vendClosed", { reason: "Your shop sold out." }); socket.emit("vendList", null); }
     else socket.emit("vendList", listOf(seller.id));
   });
@@ -149,7 +196,7 @@ function attachTrade(socket, ns) {
   socket.on("disconnect", () => {
     try {
       const t = trades.get(socket.id);
-      if (t) closeTrade(t, `${nameOf(socket)} left, so the trade was cancelled.`);
+      if (t && !t.busy) closeTrade(t, `${nameOf(socket)} left, so the trade was cancelled.`); // a trade going through finishes
       shops.delete(socket.id);
     } catch { /* ignore */ }
   });
