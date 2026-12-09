@@ -80,13 +80,17 @@ const NO_ACCOUNT = { error: "Account not found. Please log in again." };
 router.get("/characters", requireEmbervaleAuth, async (req, res) => {
   try {
     const proj = { username: 1, storage: 1, storageRev: 1 };
-    for (let n = 0; n < CHAR_SLOTS; n++) { proj[charField(n)] = 1; proj[savedField(n)] = 1; }
+    // only the few fields the list shows are read, not each whole save (bag, storage, quests...): much less to load
+    for (let n = 0; n < CHAR_SLOTS; n++) {
+      for (const f of ["name", "lv", "jl", "cls", "look", "reborn", "zone", "ward"]) proj[charField(n) + ".p." + f] = 1;
+      proj[savedField(n)] = 1;
+    }
     const acct = await EmberAccount.findById(req.ember.id, proj).lean();
     if (!acct) return res.status(401).json(NO_ACCOUNT);
     const slots = [];
     for (let n = 0; n < CHAR_SLOTS; n++) {
       const c = acct[charField(n)], p = c && c.p;
-      slots.push(p ? { name: p.name, lv: p.lv, jl: p.jl, cls: p.cls, look: p.look, reborn: p.reborn, zone: p.zone, savedAt: acct[savedField(n)] ?? null } : null);
+      slots.push(p ? { name: p.name, lv: p.lv, jl: p.jl, cls: p.cls, look: p.look, reborn: p.reborn, zone: p.zone, ward: p.ward || null, savedAt: acct[savedField(n)] ?? null } : null);
     }
     res.json({ username: acct.username, slots, storage: acct.storage ?? null, storageRev: acct.storageRev || 0 });
   } catch {
