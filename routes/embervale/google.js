@@ -64,6 +64,7 @@ function googleRouter({ authLimiter, session, USERNAME_RE, verify = verifyWithGo
       if (!USERNAME_RE.test(username)) return res.status(400).json({ error: "Username must be 3-16 letters, numbers or _" });
       if (await EmberAccount.exists({ username })) return res.status(409).json({ error: "That username is taken" });
       const made = await EmberAccount.create({ username, googleSub: g.sub, passwordHash: "" });
+      require("./notify").newAccount(made.username, "google");
       res.status(201).json(session(made));
     } catch (err) {
       if (err?.code === 11000) {

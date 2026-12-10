@@ -12,6 +12,8 @@ const { feedbackRouter } = require("./feedback");
 const { newsRouter } = require("./news");
 const { testersRouter } = require("./testers");
 const { deleteAccountData } = require("./accountdelete");
+const notifyOwner = require("./notify");
+notifyOwner.startOnlineWatch(onlineCount);
 
 const USERNAME_RE = /^[a-z0-9_]{3,16}$/;
 const MAX_SAVE_BYTES = 200_000;
@@ -50,6 +52,7 @@ router.post("/register", authLimiter, async (req, res) => {
     if (c.error) return res.status(400).json({ error: c.error });
     if (await EmberAccount.exists({ username: c.username })) return res.status(409).json({ error: "That username is taken" });
     const acct = await EmberAccount.create({ username: c.username, passwordHash: await bcrypt.hash(c.password, 10) });
+    notifyOwner.newAccount(acct.username);
     res.status(201).json(session(acct));
   } catch (err) {
     if (err?.code === 11000) return res.status(409).json({ error: "That username is taken" });
