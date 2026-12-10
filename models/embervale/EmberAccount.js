@@ -28,6 +28,10 @@ const emberAccountSchema = new mongoose.Schema(
     // storageRev goes up on every change so two devices cannot both take the same item.
     storage: { type: mongoose.Schema.Types.Mixed, default: null },
     storageRev: { type: Number, default: 0 },
+    // Brannoc's daily ore, counted per account (routes/embervale/orebuy.js)
+    oreDay: { type: String, default: undefined },
+    oreEmber: { type: Number, default: undefined },
+    oreGlint: { type: Number, default: undefined },
     // moderation (routes/embervale/mod.js): no chat until mutedUntil, no live play until bannedUntil
     mutedUntil: { type: Date, default: null },
     bannedUntil: { type: Date, default: null },

@@ -45,6 +45,7 @@ const session = (acct) => ({ token: signEmbervaleToken({ id: String(acct._id), u
 
 // optional Google sign-in: GET /google-config, POST /google, POST /google/link
 router.use(require("./google").googleRouter({ authLimiter, session, USERNAME_RE }));
+router.use(require("./orebuy").oreRouter());
 
 router.post("/register", authLimiter, async (req, res) => {
   try {
