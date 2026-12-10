@@ -177,6 +177,16 @@ function attachSocial(socket, ns) {
     leaveParty(t, ns);
     t.emit("socialError", { error: "You were removed from the party." });
   });
+  // the leader hands the lead to another member who is here (game v2.3.243)
+  on("partyLead", (msg) => {
+    const p = myParty();
+    if (!p || p.leader !== socket.id) return;
+    const t = ns.sockets.get(String(msg.peer));
+    if (!t || t === socket || !p.members.has(t.id)) return;
+    p.leader = t.id; p.leaderPid = t.data.pid || null;
+    sendParty(p, ns);
+    for (const id of p.members) ns.sockets.get(id)?.emit("socialInfo", { info: `${nameOf(t)} now leads the party.` });
+  });
   on("partyMode", (msg) => {
     const p = myParty();
     if (!p || p.leader !== socket.id) return;
