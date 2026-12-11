@@ -18,6 +18,8 @@ const ZONE_PLAN = [
 const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
 const ARMOR = ["tunic", "vest", "robe", "scale"], HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
+// each class swings at its own pace (ms); damage scales with it, so every class finishes a monster in about the same time
+const SWING = { novice: 950, warden: 1000, arcanist: 1500, ranger: 750, cleric: 1100 };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
 const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -50,7 +52,7 @@ function startWorldBots(port) {
     const home = zone, HG = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, bag: rnd(0, 30), cap: rnd(55, 90), todo: null,
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
@@ -72,12 +74,12 @@ function startWorldBots(port) {
       me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
-      if (r < 0.5 && me.mobs) { // hunt: the nearest monster no real player is fighting
+      if (r < me.keen && me.mobs) { // hunt: the nearest monster no real player is fighting
         let best = -1, bd = 1e9;
         for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
         if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
       }
-      if (r < 0.8) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
+      if (r < me.keen + me.roam) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
         const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000;
         const mx = (me.x + p.x) / 2, my = (me.y + p.y) / 2, L = Math.hypot(p.x - me.x, p.y - me.y), o = rnd(-0.3, 0.3) * L;
         const wx = mx - (p.y - me.y) / (L || 1) * o, wy = my + (p.x - me.x) / (L || 1) * o;
@@ -168,9 +170,9 @@ function startWorldBots(port) {
           if (moving && stuck()) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; moving = false; }
           else if (!moving && dm > reach + 30) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; } // walled off: try another
           else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
-            hitT = now + rnd(800, 1100); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
+            hitT = now + SWING[cls] * rnd(0.85, 1.2); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
             const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
-            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13))) }); if (me.hx.length > 6) me.hx.shift(); cast++;
+            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950)) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
       }
