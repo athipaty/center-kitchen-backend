@@ -74,9 +74,12 @@ function startWorldBots(port) {
       me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
-      if (r < me.keen && me.mobs) { // hunt: the nearest monster no real player is fighting
-        let best = -1, bd = 1e9;
-        for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
+      if ((r < me.keen || me.chain) && me.mobs) { // hunt: one of the few nearest monsters no real player is fighting
+        me.chain = false;
+        const near = [];
+        for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < 900) near.push([d, i]); }
+        near.sort((a, b) => a[0] - b[0]);
+        const best = near.length ? near[Math.random() < 0.55 ? 0 : Math.floor(Math.random() * Math.min(3, near.length))][1] : -1;
         if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
       }
       if (r < me.keen + me.roam) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
@@ -161,7 +164,7 @@ function startWorldBots(port) {
       if (me.mode === "hunt") {
         const tm = me.mobs && me.mobs[me.tgt];
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
-          me.bag += rnd(4, 9); me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
+          me.bag += rnd(4, 9); me.chain = Math.random() < me.keen; me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
