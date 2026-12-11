@@ -20,6 +20,8 @@ const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ra
 const ARMOR = ["tunic", "vest", "robe", "scale"], HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
 // each class swings at its own pace (ms); damage scales with it, so every class finishes a monster in about the same time
 const SWING = { novice: 950, warden: 1000, arcanist: 1500, ranger: 750, cleric: 1100 };
+// a class skill now and then, as players use theirs (game js/data.js SKILLS); novices only swing
+const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cleric: "smite" };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
 const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -71,7 +73,7 @@ function startWorldBots(port) {
     const okMob = (i) => { if ((skip.get(i) || 0) > Date.now()) return false; const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
     function choose() {
       const r = Math.random(), now = Date.now();
-      me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
+      me.tgt = -1; me.cs = null; path = null; lastProg = now; lastD = 1e9;
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
       if ((r < me.keen || me.chain) && me.mobs) { // hunt: one of the few nearest monsters no real player is fighting
@@ -172,10 +174,12 @@ function startWorldBots(port) {
           const dm = Math.hypot(m[0] - me.x, m[1] - me.y);
           if (moving && stuck()) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; moving = false; }
           else if (!moving && dm > reach + 30) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; } // walled off: try another
+          else if (dm <= reach + 30 && !me.cs && SKILL[cls] && now > hitT && Math.random() < 0.22) { me.cs = SKILL[cls]; hitT = now + rnd(500, 800); } // show the cast first
           else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
             hitT = now + SWING[cls] * rnd(0.85, 1.2); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
             const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
-            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950)) }); if (me.hx.length > 6) me.hx.shift(); cast++;
+            const boost = me.cs ? rnd(1.5, 1.9) : 1; me.cs = null;
+            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950) * boost) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
       }
@@ -193,7 +197,7 @@ function startWorldBots(port) {
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
-        id: "bot" + k, zt: 0, hd: 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ts: now });
+        id: "bot" + k, zt: 0, hd: 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
     return { stop: () => { gone = true; clearTimeout(timer); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
