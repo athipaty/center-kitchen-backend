@@ -152,6 +152,8 @@ function startWorldBots(port) {
         if (Math.random() < 0.3 && TOWN.heal) me.todo.push({ p: TOWN.heal, w: rnd(3000, 6000) });
         if (Math.random() < 0.25 && TOWN.storage) me.todo.push({ p: TOWN.storage, w: rnd(4000, 9000) });
         if (Math.random() < 0.15 && TOWN.smith) me.todo.push({ p: TOWN.smith, w: rnd(5000, 10000) });
+        // sometimes hang about the square for a bit before heading off, as players do between errands
+        if (Math.random() < 0.35) me.todo.splice(1, 0, { p: [TOWN.arrive[0] + rnd(-90, 90), TOWN.arrive[1] + rnd(-70, 70)], w: rnd(6000, 20000), em: pick(EMOTES) });
         me.todo.push({ p: TOWN.warp, w: rnd(2000, 4500), back: true });
         me.mode = "town"; me.until = now + 1e9; me.stopT = 0; lastProg = now; lastD = 1e9;
       }
