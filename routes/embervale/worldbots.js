@@ -60,10 +60,10 @@ function startWorldBots(port) {
     s.on("left", (m) => m && me.humans.delete(m.peer));
     s.on("mobs", (m) => { if (!m || m.z !== zone) return; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) for (const [i, ...st] of m.md) me.mobs[i] = st; });
     const nearHuman = (x, y) => { const now = Date.now(); for (const [id, h] of me.humans) { if (now - h.t > 20000) { me.humans.delete(id); continue; } if (Math.hypot(h.x - x, h.y - y) < 260) return true; } return false; };
-    const okMob = (i) => { const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
+    const okMob = (i) => { if ((skip.get(i) || 0) > Date.now()) return false; const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
     function choose() {
       const r = Math.random(), now = Date.now();
-      me.tgt = -1;
+      me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
       if (r < 0.5 && me.mobs) { // hunt: the nearest monster no real player is fighting
         let best = -1, bd = 1e9;
         for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
@@ -73,33 +73,50 @@ function startWorldBots(port) {
       me.mode = "rest"; me.until = now + rnd(8000, 20000);
       if (Math.random() < 0.5) { me.em = { k: pick(EMOTES), i: ++me.ei, t: Date.now() }; }
     }
-    // walk toward (tx, ty) at a hero's pace, going round what blocks the way
+    // walk toward (tx, ty) at a hero's pace: straight while the way is open, otherwise along the server's own A* path
+    // round trees, rocks and ponds (worked out again when the goal moves to another tile, at most every 0.8 s)
+    let path = null, pathKey = -1, pathT = 0, lastProg = Date.now(), lastD = 1e9;
     function step(dt, tx, ty, stopAt) {
-      const dx = tx - me.x, dy = ty - me.y, d = Math.hypot(dx, dy);
-      if (d <= stopAt) return false;
-      const v = 150 * dt, ux = dx / d, uy = dy / d;
-      const nx = me.x + ux * Math.min(v, d - stopAt), ny = me.y + uy * Math.min(v, d - stopAt);
+      const d0 = Math.hypot(tx - me.x, ty - me.y);
+      if (d0 <= stopAt) { path = null; lastProg = Date.now(); lastD = 1e9; return false; }
+      if (d0 < lastD - 4) { lastD = d0; lastProg = Date.now(); }
+      let gx = tx, gy = ty;
+      if (!G.lineClear(me.x, me.y, tx, ty, 10)) {
+        const T = 32, key = Math.floor(ty / T) * G.Z.w + Math.floor(tx / T), now = Date.now();
+        if (!path || (key !== pathKey && now > pathT)) { path = G.findPath(Math.floor(me.x / T), Math.floor(me.y / T), Math.floor(tx / T), Math.floor(ty / T)) || []; pathKey = key; pathT = now + 800; }
+        while (path.length && Math.hypot(path[0].x - me.x, path[0].y - me.y) < 10) path.shift();
+        if (path.length) { gx = path[0].x; gy = path[0].y; }
+      } else path = null;
+      const dx = gx - me.x, dy = gy - me.y, d = Math.hypot(dx, dy) || 1;
+      const v = Math.min(150 * dt, d), ux = dx / d, uy = dy / d;
+      const nx = me.x + ux * v, ny = me.y + uy * v;
       if (G.canStand(nx, ny, 10)) { me.x = nx; me.y = ny; }
       else if (G.canStand(nx, me.y, 10)) me.x = nx; else if (G.canStand(me.x, ny, 10)) me.y = ny;
-      else { const p = spot(); me.tx = p.x; me.ty = p.y; return false; }
+      else { path = null; return false; }
       me.face = ux < 0 ? -1 : 1; me.vx = Math.round(ux * 150); me.vy = Math.round(uy * 150);
       return true;
     }
+    const stuck = () => Date.now() - lastProg > 4000; // no real progress toward the goal for 4 s
+    const skip = new Map(); // monster index -> until when this bot leaves it alone (it could not reach it)
     let lastT = Date.now(), hitT = 0, cast = 0;
     function tick() {
       if (gone) return;
       const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
       if (now > me.until) choose();
       let moving = false;
-      if (me.mode === "walk") { moving = step(dt, me.tx, me.ty, 8); if (!moving) me.until = 0; }
+      if (me.mode === "walk") { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
       if (me.mode === "hunt") {
         if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
           moving = step(dt, m[0], m[1], reach);
-          if (!moving && now > hitT) { // a hit every ~0.9 s, a little stronger at higher levels
+          const dm = Math.hypot(m[0] - me.x, m[1] - me.y);
+          if (moving && stuck()) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; moving = false; }
+          else if (!moving && dm > reach + 30) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; } // walled off: try another
+          else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
             hitT = now + rnd(800, 1100); me.face = m[0] < me.x ? -1 : 1;
-            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(rnd(14, 26) + me.lv * 2.2) }); if (me.hx.length > 6) me.hx.shift(); cast++;
+            const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
+            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13))) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
       }
