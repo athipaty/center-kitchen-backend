@@ -36,7 +36,7 @@ const TICK_MS = 100;
 // Presence relay: players in the same region get every update; the rest of the channel gets a slim copy
 // (no hits, monsters or ground loot) at most once a second, or at once when something they show changes.
 const FAR_EVERY_MS = 1000;
-const FAR_DROP = ["hx", "hv", "gl", "mb", "ev", "sp", "em", "wb"];
+const FAR_DROP = ["hx", "hv", "gl", "mb", "ev", "sp", "em", "wb", "sc", "rf"]; // sc, rf: skills and refines (game v2.3.312), shown only in the region
 const slimPresence = (p) => { const o = {}; for (const k in p) if (!FAR_DROP.includes(k)) o[k] = p[k]; return o; };
 const chatMark = (p) => { const ch = Array.isArray(p.ch) ? p.ch : []; const m = ch[ch.length - 1]; return m && typeof m === "object" ? String(m.i) : ""; };
 const farKey = (p) => [p.z, p.n, p.lv, p.c, p.d ? 1 : 0, p.lk, p.vd, chatMark(p)].join("|");

@@ -23,6 +23,8 @@ const SWING = { novice: 950, warden: 1000, arcanist: 1500, ranger: 750, cleric: 
 // a class skill now and then, as players use theirs (game js/data.js SKILLS); novices only swing
 const UPGRADE = { sword: "bastion", wand: "rod", bow: "longbow", mace: "solmace" };
 const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cleric: "smite" };
+// a buff (or a burst round them) as a fight starts, now and then
+const OPENER = { warden: "ironwill", arcanist: "frostnova", ranger: "hawkeye", cleric: "blessing" };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
 // parties (owner request): a trio in the meadow (0 leads 1 and 2) and a pair in
 // the woods (4 leads 5); followers keep near their leader, fight what it fights and go to town when it does
@@ -60,7 +62,7 @@ function startWorldBots(port) {
     let [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(),
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(), sc: [], sci: 0,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
@@ -131,6 +133,7 @@ function startWorldBots(port) {
         let help = -1;
         for (const [, q] of me.pals) if (Date.now() - q.t < 3000 && okMob(q.tg) && (isBoss(q.tg) ? Math.hypot(q.x - me.x, q.y - me.y) < 900 && Math.random() < 0.8 : Math.hypot(q.x - me.x, q.y - me.y) < 350 && Math.random() < 0.25)) { help = q.tg; break; } // a boss fight draws helpers in
         const best = help >= 0 ? help : near.length ? near[Math.random() < 0.55 ? 0 : Math.floor(Math.random() * Math.min(3, near.length))][1] : -1;
+        if (best >= 0 && OPENER[cls] && Math.random() < 0.18) { me.sc.push({ i: ++me.sci, k: OPENER[cls] }); if (me.sc.length > 6) me.sc.shift(); }
         if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + (isBoss(best) ? 120000 : rnd(20000, 45000)); return; }
       }
       if (r < me.keen + me.roam) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
@@ -225,7 +228,8 @@ function startWorldBots(port) {
       if (me.mode === "hunt") {
         const tm = mob(me.tgt);
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
-          me.bag += rnd(4, 9); me.chain = Math.random() < me.keen; me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
+          me.bag += rnd(4, 9); me.chain = Math.random() < me.keen;
+          if (cls === "novice" && me.hp < 92 && Math.random() < 0.5) { me.sc.push({ i: ++me.sci, k: "firstaid" }); if (me.sc.length > 6) me.sc.shift(); me.hp = Math.min(100, me.hp + 12); } // a novice patches up with First Aid me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = mob(me.tgt), reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
@@ -247,6 +251,7 @@ function startWorldBots(port) {
             const mhp = (G.mobs && G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
             if (me.fightM !== me.tgt) { me.fightM = me.tgt; me.fightT = now; }
             // a long fight (an elite, or a tough one for this level) gets finished the way a player would: harder hits
+            if (me.cs) { me.sc.push({ i: ++me.sci, k: me.cs, m: me.tgt }); if (me.sc.length > 6) me.sc.shift(); } // the game draws it (v2.3.312 sharefx.js)
             const boost = (me.cs ? rnd(1.5, 1.9) : 1) * (boss ? 1 : 1 + Math.max(0, (now - me.fightT - 9000) / 4000)); me.cs = null;
             // a boss is a real fight: about 35 hits for one helper (a party of three takes it in about a quarter of a minute);
             // on a world boss a helper only chips in, so the real players there do most of the work
@@ -274,7 +279,7 @@ function startWorldBots(port) {
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
-        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ts: now });
+        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
     return { stop: () => { gone = true; clearTimeout(timer); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
