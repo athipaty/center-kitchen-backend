@@ -64,6 +64,7 @@ function startWorldBots(port) {
     function choose() {
       const r = Math.random(), now = Date.now();
       me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
+      if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
       if (r < 0.5 && me.mobs) { // hunt: the nearest monster no real player is fighting
         let best = -1, bd = 1e9;
         for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
@@ -104,9 +105,13 @@ function startWorldBots(port) {
       const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
       if (now > me.until) choose();
       let moving = false;
+      if (me.mode === "loot") { moving = step(dt, me.tx, me.ty, 6); if (!moving && me.until - now > 1500) me.until = now + rnd(600, 1400); }
       if (me.mode === "walk") { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
       if (me.mode === "hunt") {
-        if (!okMob(me.tgt)) me.until = 0;
+        const tm = me.mobs && me.mobs[me.tgt];
+        if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
+          me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
+        } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
           moving = step(dt, m[0], m[1], reach);
@@ -122,7 +127,7 @@ function startWorldBots(port) {
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
       if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
-      me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : 1)));
+      me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       const mh = 200 + me.lv * 45;
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x), y: Math.round(me.y), f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving ? { vx: me.vx, vy: me.vy, wp: [[Math.round(me.mode === "walk" ? me.tx : me.x + me.vx), Math.round(me.mode === "walk" ? me.ty : me.y + me.vy)]] } : {}),
