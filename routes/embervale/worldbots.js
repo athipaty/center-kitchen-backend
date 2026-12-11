@@ -201,7 +201,9 @@ function startWorldBots(port) {
         if (Math.random() < 0.5) setTimeout(() => { me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
-      if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
+      if (Math.random() < 0.0004 && me.lv < hi + 4) { // a level up (the game shows the pillar of light); players often cheer
+        me.lv++; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
+      }
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       const mh = 200 + me.lv * 45;
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
