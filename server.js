@@ -241,4 +241,7 @@ app.get("/", (req, res) => res.send(GAME_ONLY ? "Embervale game server is runnin
    START SERVER
 ===================== */
 const PORT = process.env.PORT || 5000;
-httpServer.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));
+httpServer.listen(PORT, () => {
+  console.log(`🚀 Server running on port ${PORT}`);
+  try { require('./routes/embervale/worldbots').startWorldBots(PORT); } catch (e) { console.log('world bots:', e.message); } // EMBER_BOTS, EMBER_BOTS_UNTIL
+});

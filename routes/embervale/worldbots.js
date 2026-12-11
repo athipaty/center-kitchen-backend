@@ -1,0 +1,121 @@
+// World bots (game v2.3.309, owner request): a few helper heroes that hunt in the fields so new players find the world
+// busy. They are open about what they are: every name ends in "(bot)", the game shows them as bots and leaves them out
+// of "N online", and the server leaves them out of its player count. They never chat, trade, party or take invites.
+//
+// They run inside this server as ordinary socket.io clients of /embervale, so they go through the same join and
+// presence path as a real game (the server's monsters fight them back). Turned on with environment variables:
+//   EMBER_BOTS=12                          how many
+//   EMBER_BOTS_UNTIL=2026-12-11T12:00:00Z  when they stop (a restart before then brings them back, after it does not)
+// Courtesy rules: a bot leaves a monster alone when a real player is within 260 px of it, never touches bosses or
+// the world boss, and only fights about half of the time (the rest it walks, rests or waves).
+const ZONE_PLAN = [
+  // [region, level range] — most where new heroes start (Greenmoss Meadow), the rest a little further out
+  ["meadow", 3, 8], ["meadow", 4, 9], ["meadow", 5, 10], ["meadow", 6, 11],
+  ["woods", 10, 16], ["woods", 12, 18], ["farms", 14, 22], ["coast", 18, 26],
+  ["fen", 20, 30], ["dunes", 24, 34], ["frost", 28, 38], ["heights", 30, 42],
+];
+const NAMES = ["Mira", "Kade", "Pim", "Toby", "Lark", "Juno", "Rowan", "Sage", "Nell", "Bram", "Iris", "Fable", "Otto", "Wynn", "Cleo", "Hale"];
+const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
+const ARMOR = ["tunic", "vest", "robe", "scale"], HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
+const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
+const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+let started = false;
+function startWorldBots(port) {
+  const n = Math.min(40, Math.floor(Number(process.env.EMBER_BOTS) || 0));
+  const until = Date.parse(process.env.EMBER_BOTS_UNTIL || "");
+  if (started || !(n > 0) || !(until > Date.now())) return null;
+  started = true;
+  let io, ZoneSim, hasSim;
+  try { ({ io } = require("socket.io-client")); ({ ZoneSim, hasSim } = require("./sim")); } catch (e) { console.log("world bots: not started:", e.message); return null; }
+  const url = `http://127.0.0.1:${port}/embervale`;
+  const bots = [];
+  const ground = new Map(); // region -> a ZoneSim used only for "can a hero stand here" and its spawn spots
+  const groundOf = (z) => { if (!ground.has(z)) ground.set(z, hasSim(z) ? new ZoneSim(z) : null); return ground.get(z); };
+  console.log(`world bots: ${n} until ${new Date(until).toISOString()}`);
+  for (let k = 0; k < n; k++) setTimeout(() => { if (Date.now() < until) bots.push(makeBot(k)); }, 4000 + k * 2500);
+  const stop = () => { for (const b of bots) b.stop(); bots.length = 0; BOT_IDS.clear(); console.log("world bots: stopped"); };
+  setTimeout(stop, Math.min(until - Date.now(), 2 ** 31 - 1)).unref?.();
+
+  function makeBot(k) {
+    let [zone, lo, hi] = ZONE_PLAN[k % ZONE_PLAN.length];
+    if (!groundOf(zone)) zone = "meadow";
+    const G = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
+    const name = `${NAMES[k % NAMES.length]} (bot)`.slice(0, 16);
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100,
+      look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
+      ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
+    const spot = () => { const t = pick(G.Z.spawnTiles); const T = 32; return { x: (t % G.Z.w + 0.5) * T, y: (Math.floor(t / G.Z.w) + 0.5) * T }; };
+    ({ x: me.x, y: me.y } = spot());
+    const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
+    let timer = null, gone = false;
+    s.on("connect", () => { BOT_IDS.add(s.id); s.emit("join", { room: "world", pb: 1 }); });
+    s.on("disconnect", () => { clearTimeout(timer); timer = null; });
+    s.on("joined", () => { clearTimeout(timer); tick(); });
+    const peer = (m) => { const p = m && m.presence; if (!p || BOT_IDS.has(m.peer)) return; if (p.z === zone) me.humans.set(m.peer, { x: +p.x || 0, y: +p.y || 0, t: Date.now() }); else me.humans.delete(m.peer); };
+    s.on("peer", peer);
+    s.on("peers", (b) => { if (b && Array.isArray(b.p)) for (const m of b.p) peer(m); });
+    s.on("left", (m) => m && me.humans.delete(m.peer));
+    s.on("mobs", (m) => { if (!m || m.z !== zone) return; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) for (const [i, ...st] of m.md) me.mobs[i] = st; });
+    const nearHuman = (x, y) => { const now = Date.now(); for (const [id, h] of me.humans) { if (now - h.t > 20000) { me.humans.delete(id); continue; } if (Math.hypot(h.x - x, h.y - y) < 260) return true; } return false; };
+    const okMob = (i) => { const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
+    function choose() {
+      const r = Math.random(), now = Date.now();
+      me.tgt = -1;
+      if (r < 0.5 && me.mobs) { // hunt: the nearest monster no real player is fighting
+        let best = -1, bd = 1e9;
+        for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
+        if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
+      }
+      if (r < 0.8) { const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000; return; }
+      me.mode = "rest"; me.until = now + rnd(8000, 20000);
+      if (Math.random() < 0.5) { me.em = { k: pick(EMOTES), i: ++me.ei, t: Date.now() }; }
+    }
+    // walk toward (tx, ty) at a hero's pace, going round what blocks the way
+    function step(dt, tx, ty, stopAt) {
+      const dx = tx - me.x, dy = ty - me.y, d = Math.hypot(dx, dy);
+      if (d <= stopAt) return false;
+      const v = 150 * dt, ux = dx / d, uy = dy / d;
+      const nx = me.x + ux * Math.min(v, d - stopAt), ny = me.y + uy * Math.min(v, d - stopAt);
+      if (G.canStand(nx, ny, 10)) { me.x = nx; me.y = ny; }
+      else if (G.canStand(nx, me.y, 10)) me.x = nx; else if (G.canStand(me.x, ny, 10)) me.y = ny;
+      else { const p = spot(); me.tx = p.x; me.ty = p.y; return false; }
+      me.face = ux < 0 ? -1 : 1; me.vx = Math.round(ux * 150); me.vy = Math.round(uy * 150);
+      return true;
+    }
+    let lastT = Date.now(), hitT = 0, cast = 0;
+    function tick() {
+      if (gone) return;
+      const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
+      if (now > me.until) choose();
+      let moving = false;
+      if (me.mode === "walk") { moving = step(dt, me.tx, me.ty, 8); if (!moving) me.until = 0; }
+      if (me.mode === "hunt") {
+        if (!okMob(me.tgt)) me.until = 0;
+        else {
+          const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
+          moving = step(dt, m[0], m[1], reach);
+          if (!moving && now > hitT) { // a hit every ~0.9 s, a little stronger at higher levels
+            hitT = now + rnd(800, 1100); me.face = m[0] < me.x ? -1 : 1;
+            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(rnd(14, 26) + me.lv * 2.2) }); if (me.hx.length > 6) me.hx.shift(); cast++;
+          }
+        }
+      }
+      // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
+      if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
+      me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : 1)));
+      const mh = 200 + me.lv * 45;
+      s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x), y: Math.round(me.y), f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
+        lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving ? { vx: me.vx, vy: me.vy, wp: [[Math.round(me.mode === "walk" ? me.tx : me.x + me.vx), Math.round(me.mode === "walk" ? me.ty : me.y + me.vy)]] } : {}),
+        st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
+        id: "bot" + k, zt: 0, hd: 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ts: now });
+      timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
+    }
+    return { stop: () => { gone = true; clearTimeout(timer); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
+  }
+  return { stop };
+}
+
+module.exports = { startWorldBots, BOT_IDS };

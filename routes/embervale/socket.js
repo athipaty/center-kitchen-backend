@@ -21,6 +21,7 @@ const { attachBrawl } = require("./brawl");
 const { attachVoice } = require("./voice");
 const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
 const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta } = require("./netpack");
+const { BOT_IDS } = require("./worldbots"); // (game v2.3.309) helper bots: marked, and not counted as players
 
 const CHANNEL_CAP = 40;
 const MAX_PRESENCE_BYTES = 12_000;
@@ -150,7 +151,7 @@ function pickChannel(room) {
 
 function onlineCount() {
   let n = 0;
-  for (const set of channels.values()) n += set.size;
+  for (const set of channels.values()) for (const id of set) if (!BOT_IDS.has(id)) n++;
   return n;
 }
 
@@ -375,6 +376,7 @@ function attachEmbervale(io) {
         if (!socket.data.channel || !msg || typeof msg !== "object" || Array.isArray(msg)) return;
         if (JSON.stringify(msg).length > MAX_PRESENCE_BYTES) return;
         filterPresenceChat(socket, msg); // a muted player's chat is dropped; the rest is kept as report evidence
+        if (BOT_IDS.has(socket.id)) msg.bot = 1; else delete msg.bot; // only the server says who is a helper bot (worldbots.js)
         const wasHidden = !!(socket.data.presence && socket.data.presence.hd);
         let presence;
         if (msg.pd === 1) { // only what changed: fold it into the whole update we keep
