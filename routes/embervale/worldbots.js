@@ -17,10 +17,11 @@ const ZONE_PLAN = [
 ];
 const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
-const ARMOR = ["tunic", "vest", "robe", "scale"], HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
+const HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
 // each class swings at its own pace (ms); damage scales with it, so every class finishes a monster in about the same time
 const SWING = { novice: 950, warden: 1000, arcanist: 1500, ranger: 750, cleric: 1100 };
 // a class skill now and then, as players use theirs (game js/data.js SKILLS); novices only swing
+const UPGRADE = { sword: "bastion", wand: "rod", bow: "longbow", mace: "solmace" };
 const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cleric: "smite" };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
 const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
@@ -51,12 +52,17 @@ function startWorldBots(port) {
   function makeBot(k) {
     let [zone, lo, hi] = ZONE_PLAN[k % ZONE_PLAN.length];
     if (!groundOf(zone)) zone = "meadow";
-    const home = zone, HG = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
+    const home = zone, HG = groundOf(zone);
+    let [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
     const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(),
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
-      ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
+      ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
+    // job and gear that fit the level, as a player's would: a job from Lv 10, the better shop weapons from Lv 25, armour by level
+    if (cls === "novice" && me.lv >= 10) [cls, weapon] = pick(CLS.slice(1)); else if (me.lv < 10) [cls, weapon] = CLS[0];
+    if (me.lv >= 25) weapon = UPGRADE[weapon] || weapon; else if (weapon === "club" && me.lv >= 6) weapon = "spiked";
+    me.ar = me.lv >= 32 ? "plate" : me.lv >= 20 ? "scale" : me.lv >= 8 ? (cls === "arcanist" || cls === "cleric" ? "robe" : "vest") : "tunic";
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
     ({ x: me.x, y: me.y } = spot());
     const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
