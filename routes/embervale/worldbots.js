@@ -91,15 +91,22 @@ function startWorldBots(port) {
         const T = 32, key = Math.floor(ty / T) * G.Z.w + Math.floor(tx / T), now = Date.now();
         if (!path || (key !== pathKey && now > pathT)) { path = G.findPath(Math.floor(me.x / T), Math.floor(me.y / T), Math.floor(tx / T), Math.floor(ty / T)) || []; pathKey = key; pathT = now + 800; }
         while (path.length && Math.hypot(path[0].x - me.x, path[0].y - me.y) < 10) path.shift();
+        // head for the furthest corner in plain sight, so the walk is a few straight legs and not a tile-by-tile zigzag
+        let k = 0; for (let j = Math.min(path.length - 1, 8); j > 0; j--) if (G.lineClear(me.x, me.y, path[j].x, path[j].y, 10)) { k = j; break; }
+        if (k) path.splice(0, k);
         if (path.length) { gx = path[0].x; gy = path[0].y; }
       } else path = null;
       const dx = gx - me.x, dy = gy - me.y, d = Math.hypot(dx, dy) || 1;
+      // the point the game should draw this hero walking to: the next corner of the path, or where it will stop short
+      // of the goal (an overshooting guess makes the game walk the hero past it and back, which looks like twitching)
+      const last = gx === tx && gy === ty, cut = last ? Math.min(stopAt, d) : 0;
+      me.wp = [Math.round(gx - dx / d * cut), Math.round(gy - dy / d * cut)];
       const v = Math.min(150 * dt, d), ux = dx / d, uy = dy / d;
       const nx = me.x + ux * v, ny = me.y + uy * v;
       if (G.canStand(nx, ny, 10)) { me.x = nx; me.y = ny; }
       else if (G.canStand(nx, me.y, 10)) me.x = nx; else if (G.canStand(me.x, ny, 10)) me.y = ny;
       else { path = null; return false; }
-      me.face = ux < 0 ? -1 : 1; me.vx = Math.round(ux * 150); me.vy = Math.round(uy * 150);
+      if (Math.abs(ux - uy) > 0.12) me.face = ux - uy < 0 ? -1 : 1; // the game's own facing rule (render.js sface): the view is slanted me.vx = Math.round(ux * 150); me.vy = Math.round(uy * 150);
       return true;
     }
     const stuck = () => Date.now() - lastProg > 4000; // no real progress toward the goal for 4 s
@@ -114,7 +121,7 @@ function startWorldBots(port) {
       if (me.mode === "walk") {
         if (now < (me.pauseT || 0)) moving = false; // a short stop to look around
         else if (Math.random() < 0.012) { me.pauseT = now + rnd(500, 2200); lastProg = now + 2200; }
-        else if (me.via) { moving = step(dt, me.via.x, me.via.y, 24); if (!moving || stuck()) { me.via = null; lastProg = now; lastD = 1e9; moving = true; } }
+        else if (me.via) { moving = step(dt, me.via.x, me.via.y, 24); if (!moving || stuck()) { me.via = null; lastProg = now; lastD = 1e9; } }
         else { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
       }
       if (me.mode === "hunt") {
@@ -129,7 +136,7 @@ function startWorldBots(port) {
           if (moving && stuck()) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; moving = false; }
           else if (!moving && dm > reach + 30) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; } // walled off: try another
           else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
-            hitT = now + rnd(800, 1100); me.face = m[0] < me.x ? -1 : 1;
+            hitT = now + rnd(800, 1100); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
             const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
             me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13))) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
@@ -139,8 +146,8 @@ function startWorldBots(port) {
       if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       const mh = 200 + me.lv * 45;
-      s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x), y: Math.round(me.y), f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
-        lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving ? { vx: me.vx, vy: me.vy, wp: [[Math.round(me.mode === "walk" ? me.tx : me.x + me.vx), Math.round(me.mode === "walk" ? me.ty : me.y + me.vy)]] } : {}),
+      s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, // a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
+        lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
