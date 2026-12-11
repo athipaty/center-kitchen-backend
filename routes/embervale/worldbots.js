@@ -14,7 +14,7 @@ const ZONE_PLAN = [
   ["woods", 10, 16], ["woods", 12, 18], ["farms", 14, 22], ["coast", 18, 26],
   ["fen", 20, 30], ["dunes", 24, 34], ["frost", 28, 38], ["heights", 30, 42],
 ];
-const NAMES = ["Mira", "Kade", "Pim", "Toby", "Lark", "Juno", "Rowan", "Sage", "Nell", "Bram", "Iris", "Fable", "Otto", "Wynn", "Cleo", "Hale"];
+const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
 const ARMOR = ["tunic", "vest", "robe", "scale"], HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
