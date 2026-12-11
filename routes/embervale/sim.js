@@ -28,6 +28,27 @@ function eliteDef(type, k) {
 }
 
 const rnd = (a, b) => a + Math.random() * (b - a);
+// (game v2.3.303) boss moves, like the players' mobility skills: each boss's job family (game js/bossjobs.js, same lists)
+// gives it one: Warden leaps where you stood, Forgehand charges through you, Shade and Ranger vanish and strike from
+// behind, Arcanist and Cleric blink next to you. The server moves the boss for real and sends event "j" so every game
+// animates the same move; while a boss is in the air or vanished, hits on it are ignored.
+const BJ_BOSS = {
+  warden: ["hopperchief", "hornback", "warlord", "antlerking", "rimeheart", "woolhorn", "canyontyrant"],
+  arcanist: ["frostmatron", "cinderwyrm", "ignarok", "hrimfang", "voltaris", "astrael", "mistmother"],
+  ranger: ["lupealpha", "grandscarecrow", "dunetyrant", "scarabqueen", "glenkeeper", "skyclaw"],
+  cleric: ["fallenpaladin", "paleregent", "orchidra", "harvestmatron"],
+  shade: ["gloomking", "mirematriarch", "hollowking", "krakenmatron", "leviathan", "marshhag", "barrowqueen", "reefmatriarch"],
+  forgehand: ["geodecolossus", "bramblewarden", "thornmother", "gnarlroot", "gnarledelder", "rustforeman", "ashcolossus"],
+};
+const BJ_LIST = ["warden", "arcanist", "ranger", "cleric", "shade", "forgehand"];
+const BJ_MOVE = { warden: "leap", forgehand: "charge", shade: "vanish", ranger: "vanish", arcanist: "blink", cleric: "blink" };
+const BJ_OF = {};
+for (const f in BJ_BOSS) for (const id of BJ_BOSS[f]) BJ_OF[id] = f;
+const bossMoveKind = (id) => {
+  let f = BJ_OF[id];
+  if (!f) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; f = BJ_LIST[h % BJ_LIST.length]; }
+  return BJ_MOVE[f] || "leap";
+};
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const sface = (dx, dy) => (dx - dy < 0 ? -1 : 1);
@@ -169,6 +190,7 @@ class ZoneSim {
   hit(player, h) {
     const m = this.mobs[Math.floor(Number(h.m))];
     if (!m || m.dead) return;
+    if (m.mvGone > this.now) return; // (game v2.3.303) in the air or vanished: cannot be hit
     if (dist(player, m) > 450) return; // too far away to have hit it
     m.state = "chase";
     if (h.sl) m.slowUntil = this.now + clamp(Number(h.sl) || 0, 0, 6);
@@ -261,6 +283,8 @@ class ZoneSim {
       for (const o of this.mobs) if (o.lead === m.type && o.dead) { this.spawn(o.type, o); o.state = "chase"; }
       this.event("c", m);
     }
+    // (game v2.3.303) mid-move: it lands (or reappears) on time and does nothing else meanwhile
+    if (m.mv) { if (this.now >= m.mv.at) { m.x = m.mv.x; m.y = m.mv.y; m.mv = null; m.path = null; } else { m.moving = false; return; } }
     if (m.ailUntil > this.now) { m.moving = false; return; }
     let tg = null, dp = 1e9;
     for (const t of T) { const q = dist(m, t); if (q < dp) { dp = q; tg = t; } }
@@ -271,6 +295,7 @@ class ZoneSim {
     if (m.state === "chase" && tg) {
       if (Math.hypot(m.x - m.sx, m.y - m.sy) > (m.world ? 900 : 520) || dp > (m.world ? 900 : 600)) m.state = "return";
       else {
+        if (d.boss && !m.world && dp > 110 && dp < 430) { if (!m.mvT) m.mvT = this.now + rnd(8, 12); else if (this.now > m.mvT && this.bossMove(m, tg)) return; }
         if (d.boss && this.now > m.slamT && dp < 160) { m.slamAt = this.now + 1.1; this.event("w", m); return; }
         // (game v1.50.1) a boss marks the ground under a player within 420 px; 1.2 s later it erupts (each game hurts its own
         // player if they are still inside), so fighting a boss from range is no longer safe. Every 7-10 s; world bosses a bigger one.
@@ -324,6 +349,32 @@ class ZoneSim {
   }
 
   // #15 monster skills: heal (self and kin below half HP), blink (next to a target that keeps its distance), bolt (ranged magic)
+  // (game v2.3.303) a boss move: works out where the boss ends up, moves it there when the move lands, and tells the games
+  bossMove(m, tg) {
+    m.mvT = this.now + rnd(11, 16);
+    const k = bossMoveKind(m.type), r = Math.min(m.d.size * 0.6, 11), x0 = Math.round(m.x), y0 = Math.round(m.y);
+    const dx = tg.x - m.x, dy = tg.y - m.y, dd = Math.hypot(dx, dy) || 1;
+    let x1, y1, t, w = 0;
+    if (k === "leap") { x1 = tg.x; y1 = tg.y; t = 1.1; }
+    else if (k === "charge") {
+      const L = Math.min(dd + 120, 420); let s = 0;
+      for (let q = 12; q <= L; q += 12) { if (!this.canStand(m.x + dx / dd * q, m.y + dy / dd * q, r)) break; s = q; }
+      if (s < 60) return false;
+      x1 = m.x + dx / dd * s; y1 = m.y + dy / dd * s; w = 0.7; t = 0.55;
+    } else if (k === "vanish") { const q = m.d.size + PR + 30; x1 = tg.x + dx / dd * q; y1 = tg.y + dy / dd * q; t = 1.6; }
+    else { const a = rnd(0, 6.28), q = m.d.size + PR + 40; x1 = tg.x + Math.cos(a) * q; y1 = tg.y + Math.sin(a) * q; t = 0.6; }
+    if (!this.canStand(x1, y1, r)) {
+      let ok = false;
+      for (let i = 0; i < 8 && !ok; i++) { const a = i * 0.785, q = m.d.size + PR + 30; x1 = tg.x + Math.cos(a) * q; y1 = tg.y + Math.sin(a) * q; ok = this.canStand(x1, y1, r); }
+      if (!ok) return false;
+    }
+    x1 = Math.round(x1); y1 = Math.round(y1);
+    m.mv = { x: x1, y: y1, at: this.now + w + t }; m.moving = false;
+    m.mvGone = k === "vanish" || k === "leap" ? this.now + w + t : 0;
+    this.event("j", m, { mk: k[0], x0, y0, x1, y1, t, w });
+    return true;
+  }
+
   useSkill(m, tg, dp) {
     const d = m.d;
     if (!m.skT) m.skT = this.now + rnd(3, 6);
