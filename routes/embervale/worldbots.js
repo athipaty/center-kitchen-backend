@@ -10,9 +10,10 @@
 // the world boss, and only fights about half of the time (the rest it walks, rests or waves).
 const ZONE_PLAN = [
   // [region, level range] — most where new heroes start (Greenmoss Meadow), the rest a little further out
+  // each within the field's own level range (js/data.js lvl), as a hero who belongs there would be
   ["meadow", 3, 8], ["meadow", 4, 9], ["meadow", 5, 10], ["meadow", 6, 11],
-  ["woods", 10, 16], ["woods", 12, 18], ["farms", 14, 22], ["coast", 18, 26],
-  ["fen", 20, 30], ["dunes", 24, 34], ["frost", 28, 38], ["heights", 30, 42],
+  ["woods", 11, 18], ["woods", 12, 20], ["farms", 9, 18], ["coast", 68, 80],
+  ["fen", 56, 70], ["dunes", 21, 32], ["frost", 43, 55], ["heights", 6, 15],
 ];
 const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
@@ -33,6 +34,10 @@ function startWorldBots(port) {
   const url = `http://127.0.0.1:${port}/embervale`;
   const bots = [];
   const ground = new Map(); // region -> a ZoneSim used only for "can a hero stand here" and its spawn spots
+  // Hearthvale (game v2.3.311 layout, tools: dumped from the game): its walls, the shop keepers, Tobin's waystation, and
+  // where a Hearth Scroll or Tobin's fare puts a hero (town.json; the town has no monsters so world.json leaves it out)
+  let TOWN = null, TG = null;
+  try { TOWN = require("./town.json"); TG = Object.assign(Object.create(ZoneSim.prototype), { id: "town", Z: { w: TOWN.w, h: TOWN.h, t: Buffer.from(TOWN.t, "base64") }, wade: true }); } catch { TOWN = null; }
   const groundOf = (z) => { if (!ground.has(z)) ground.set(z, hasSim(z) ? new ZoneSim(z) : null); return ground.get(z); };
   console.log(`world bots: ${n} until ${new Date(until).toISOString()}`);
   for (let k = 0; k < n; k++) setTimeout(() => { if (Date.now() < until) bots.push(makeBot(k)); }, 4000 + k * 2500);
@@ -42,12 +47,13 @@ function startWorldBots(port) {
   function makeBot(k) {
     let [zone, lo, hi] = ZONE_PLAN[k % ZONE_PLAN.length];
     if (!groundOf(zone)) zone = "meadow";
-    const G = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
+    const home = zone, HG = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
+    let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100,
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, bag: rnd(0, 30), cap: rnd(55, 90), todo: null,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
-    const spot = () => { const t = pick(G.Z.spawnTiles); const T = 32; return { x: (t % G.Z.w + 0.5) * T, y: (Math.floor(t / G.Z.w) + 0.5) * T }; };
+    const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
     ({ x: me.x, y: me.y } = spot());
     const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
     let timer = null, gone = false;
@@ -64,6 +70,7 @@ function startWorldBots(port) {
     function choose() {
       const r = Math.random(), now = Date.now();
       me.tgt = -1; path = null; lastProg = now; lastD = 1e9;
+      if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
       if (r < 0.5 && me.mobs) { // hunt: the nearest monster no real player is fighting
         let best = -1, bd = 1e9;
@@ -115,8 +122,33 @@ function startWorldBots(port) {
     function tick() {
       if (gone) return;
       const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
-      if (now > me.until) choose();
       let moving = false;
+      if (me.mode === "scroll" && now > me.until) { // a Hearth Scroll: gone from the field, standing in Hearthvale
+        zone = "town"; G = TG; me.mobs = null; me.humans.clear(); me.tgt = -1; path = null;
+        me.x = TOWN.arrive[0] + rnd(-20, 20); me.y = TOWN.arrive[1] + rnd(-20, 20);
+        // sell at Ilsa's first; now and then the healer, the storage keeper or the smith; then Tobin for the fare back
+        me.todo = [{ p: TOWN.shop, w: rnd(6000, 14000), em: "thx" }];
+        if (Math.random() < 0.3 && TOWN.heal) me.todo.push({ p: TOWN.heal, w: rnd(3000, 6000) });
+        if (Math.random() < 0.25 && TOWN.storage) me.todo.push({ p: TOWN.storage, w: rnd(4000, 9000) });
+        if (Math.random() < 0.15 && TOWN.smith) me.todo.push({ p: TOWN.smith, w: rnd(5000, 10000) });
+        me.todo.push({ p: TOWN.warp, w: rnd(2000, 4500), back: true });
+        me.mode = "town"; me.until = now + 1e9; me.stopT = 0; lastProg = now; lastD = 1e9;
+      }
+      if (me.mode === "town") {
+        const st = me.todo[0];
+        if (!me.stopT) { // walking to the next keeper (or as near as the counter lets a hero stand)
+          moving = step(dt, st.p[0], st.p[1], 40);
+          if (!moving || stuck()) { me.stopT = now + st.w; moving = false; if (st.em && Math.random() < 0.6) me.em = { k: st.em, i: ++me.ei, t: now }; }
+        } else if (now > me.stopT) {
+          me.todo.shift(); me.stopT = 0; path = null; lastProg = now; lastD = 1e9;
+          if (st.back) { // Tobin's fare: back to the field, bag empty, fully healed
+            zone = home; G = HG; me.bag = 0; me.cap = rnd(55, 90); me.hp = 100; me.mobs = null; me.humans.clear();
+            me.x = (TOWN.fields[home] || [me.x])[0] + rnd(-20, 20); me.y = (TOWN.fields[home] || [0, me.y])[1] + rnd(-20, 20);
+            if (!G.canStand(me.x, me.y, 10)) ({ x: me.x, y: me.y } = spot());
+            me.mode = "rest"; me.until = now + rnd(2000, 5000);
+          }
+        }
+      } else if (me.mode !== "scroll" && now > me.until) choose();
       if (me.mode === "loot") { moving = step(dt, me.tx, me.ty, 6); if (!moving && me.until - now > 1500) me.until = now + rnd(600, 1400); }
       if (me.mode === "walk") {
         if (now < (me.pauseT || 0)) moving = false; // a short stop to look around
@@ -127,7 +159,7 @@ function startWorldBots(port) {
       if (me.mode === "hunt") {
         const tm = me.mobs && me.mobs[me.tgt];
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
-          me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
+          me.bag += rnd(4, 9); me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
@@ -146,7 +178,8 @@ function startWorldBots(port) {
       if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       const mh = 200 + me.lv * 45;
-      s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, // a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
+      // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
+      s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ts: now });
