@@ -212,9 +212,12 @@ class ZoneSim {
     if (dmg <= 0) return;
     m.hp -= dmg;
     m.stunUntil = this.now + 0.22;
-    m.dmg.set(player.id, (m.dmg.get(player.id) || 0) + dmg);
-    if (!m.pty) m.pty = new Map();
-    m.pty.set(player.id, player.party || null);
+    // the server's helper bots (worldbots.js) never go on the list: no drops, and never the MVP of a world boss
+    if (!player.bot) {
+      m.dmg.set(player.id, (m.dmg.get(player.id) || 0) + dmg);
+      if (!m.pty) m.pty = new Map();
+      m.pty.set(player.id, player.party || null);
+    }
     if (m.hp <= 0) { this.kill(m); return; }
     // #16 pack monsters call others of their kind nearby into the fight
     if (m.d.pack && this.now >= (m.packT || 0)) {

@@ -24,6 +24,9 @@ const SWING = { novice: 950, warden: 1000, arcanist: 1500, ranger: 750, cleric: 
 const UPGRADE = { sword: "bastion", wand: "rod", bow: "longbow", mace: "solmace" };
 const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cleric: "smite" };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
+// parties (owner request): a trio in the meadow (0 leads 1 and 2) and a pair in
+// the woods (4 leads 5); followers keep near their leader, fight what it fights and go to town when it does
+const LEADS = { 1: 0, 2: 0, 5: 4 };
 const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -38,6 +41,7 @@ function startWorldBots(port) {
   try { ({ io } = require("socket.io-client")); ({ ZoneSim, hasSim } = require("./sim")); } catch (e) { console.log("world bots: not started:", e.message); return null; }
   const url = `http://127.0.0.1:${port}/embervale`;
   const bots = [];
+  const team = new Map(); // bot number -> its state, so a follower can see what its leader is doing
   const ground = new Map(); // region -> a ZoneSim used only for "can a hero stand here" and its spawn spots
   // Hearthvale (game v2.3.311 layout, tools: dumped from the game): its walls, the shop keepers, Tobin's waystation, and
   // where a Hearth Scroll or Tobin's fare puts a hero (town.json; the town has no monsters so world.json leaves it out)
@@ -59,12 +63,15 @@ function startWorldBots(port) {
     const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(),
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
+    me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
+    { const L = team.get(me.lead); if (L) me.lv = Math.max(lo, Math.min(hi + 2, L.lv + Math.round(rnd(-2, 2)))); else me.lead = -1; } // a party of about the same level
     // job and gear that fit the level, as a player's would: a job from Lv 10, the better shop weapons from Lv 25, armour by level
     if (cls === "novice" && me.lv >= 10) [cls, weapon] = pick(CLS.slice(1)); else if (me.lv < 10) [cls, weapon] = CLS[0];
     if (me.lv >= 25) weapon = UPGRADE[weapon] || weapon; else if (weapon === "club" && me.lv >= 6) weapon = "spiked";
     me.ar = me.lv >= 32 ? "plate" : me.lv >= 20 ? "scale" : me.lv >= 8 ? (cls === "arcanist" || cls === "cleric" ? "robe" : "vest") : "tunic";
     // a mount, as many players own one by then (game js/mount.js): Meadow Hopper from Lv 10, Grey Lupe from Lv 25
     me.mount = me.lv >= 25 && Math.random() < 0.6 ? "greylupe" : me.lv >= 10 && Math.random() < 0.6 ? "hopper" : null;
+    if (me.lead >= 0 && team.get(me.lead).mount && me.lv >= 10) me.mount = team.get(me.lead).mount; // keeps up with a riding leader
     const MOUNT_SPEED = { hopper: 0.3, greylupe: 0.5 };
     const speed = () => 150 * (me.riding ? 1 + MOUNT_SPEED[me.riding] : 1);
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
@@ -79,34 +86,60 @@ function startWorldBots(port) {
     s.on("peer", peer);
     s.on("peers", (b) => { if (b && Array.isArray(b.p)) for (const m of b.p) peer(m); });
     s.on("left", (m) => m && me.humans.delete(m.peer));
-    s.on("mobs", (m) => { if (!m || m.z !== zone) return; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) for (const [i, ...st] of m.md) me.mobs[i] = st; });
-    const nearHuman = (x, y) => { const now = Date.now(); for (const [id, h] of me.humans) { if (now - h.t > 20000) { me.humans.delete(id); continue; } if (Math.hypot(h.x - x, h.y - y) < 260) return true; } return false; };
-    const okMob = (i) => { if ((skip.get(i) || 0) > Date.now()) return false; const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
+    s.on("mobs", (m) => { if (!m || m.z !== zone) return; me.wb = m.wb && Number.isInteger(m.wb.i) && Array.isArray(m.wb.s) ? m.wb : null; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) for (const [i, ...st] of m.md) me.mobs[i] = st; });
+    const nearHuman = (x, y, r = 260) => { const now = Date.now(); for (const [id, h] of me.humans) { if (now - h.t > 20000) { me.humans.delete(id); continue; } if (Math.hypot(h.x - x, h.y - y) < r) return true; } return false; };
+    const mob = (i) => (me.wb && i === me.wb.i ? me.wb.s : me.mobs && me.mobs[i]); // [x, y, hp per mille, flags]
+    const isBoss = (i) => (me.wb && i === me.wb.i) || !!(G.mobs && G.mobs[i] && G.mobs[i].d?.boss);
+    const okMob = (i) => {
+      if ((skip.get(i) || 0) > Date.now()) return false;
+      const m = mob(i); if (!m || (m[3] & 1)) return false;
+      // the world boss: only to help real players who are fighting it (bot hits never count for its MVP or drops)
+      if (me.wb && i === me.wb.i) return nearHuman(m[0], m[1], 450);
+      const g = G.mobs && G.mobs[i]; if (!g || i >= G.base || g.d?.mini || g.lead) return false; // never an escort
+      if (g.d?.boss) return me.lv >= g.d.lv - 15 && !nearHuman(m[0], m[1], 600); // a field boss: only with no real player near
+      return !nearHuman(m[0], m[1]);
+    };
     function choose() {
       const r = Math.random(), now = Date.now();
       me.tgt = -1; me.cs = null; me.riding = null; me.kite = null; path = null; lastProg = now; lastD = 1e9;
+      const L = me.lead >= 0 ? team.get(me.lead) : null;
+      if (L && zone !== "town") { // in a party: stay with the leader and do what it does
+        if (L.zone === "town" && now - (me.townAt || 0) > 90000) { me.mode = "scroll"; me.until = now + rnd(1500, 3000); return; }
+        if (L.zone === zone) {
+          if (L.mode === "hunt" && L.tgt >= 0 && okMob(L.tgt)) { me.mode = "hunt"; me.tgt = L.tgt; me.until = now + rnd(3000, 6000); return; }
+          if (Math.hypot(L.x - me.x, L.y - me.y) > 100) { me.mode = "follow"; me.riding = L.riding && me.mount ? me.mount : null; me.until = now + rnd(2000, 3500); return; }
+          if (L.mode === "rest" || L.mode === "afk") { me.mode = "rest"; me.until = now + rnd(3000, 7000); return; }
+          me.mode = "idle"; me.until = now + rnd(700, 1500); return;
+        }
+      }
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (now > (me.afkNext || (me.afkNext = now + rnd(360000, 1200000)))) { me.afkNext = now + rnd(600000, 1500000); // now and then away from the keyboard for a bit (another app, a drink): standing, marked away like a hidden tab
         me.mode = "afk"; me.until = now + rnd(30000, 90000); if (Math.random() < 0.4) me.em = { k: "zzz", i: ++me.ei, t: now }; return;
       }
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
+      // a world boss that real players are fighting not far off: go and help
+      if (me.wb && okMob(me.wb.i) && Math.hypot(me.wb.s[0] - me.x, me.wb.s[1] - me.y) < 1600 && Math.random() < 0.7) { me.mode = "hunt"; me.tgt = me.wb.i; me.until = now + 120000; return; }
+      // the field's boss, now and then, when no real player is near it (other helpers nearby come and join in)
+      if (me.mobs && Math.random() < (Object.values(LEADS).includes(k) ? 0.35 : 0.12)) for (let i = 0; i < me.mobs.length; i++)
+        if (isBoss(i) && okMob(i) && Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y) < 1400) { me.mode = "hunt"; me.tgt = i; me.until = now + 120000; return; }
       if ((r < me.keen || me.chain) && me.mobs) { // hunt: one of the few nearest monsters no real player is fighting
         me.chain = false;
         const near = [];
-        for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < 900) near.push([d, i]); }
+        for (let i = 0; i < me.mobs.length; i++) if (okMob(i) && !isBoss(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < 900) near.push([d, i]); }
         near.sort((a, b) => a[0] - b[0]);
         // now and then help another helper nearby with its fight, as friends hunting together do (never a real player's)
         let help = -1;
-        if (Math.random() < 0.25) for (const [, q] of me.pals) if (Date.now() - q.t < 3000 && Math.hypot(q.x - me.x, q.y - me.y) < 350 && okMob(q.tg)) { help = q.tg; break; }
+        for (const [, q] of me.pals) if (Date.now() - q.t < 3000 && okMob(q.tg) && (isBoss(q.tg) ? Math.hypot(q.x - me.x, q.y - me.y) < 900 && Math.random() < 0.8 : Math.hypot(q.x - me.x, q.y - me.y) < 350 && Math.random() < 0.25)) { help = q.tg; break; } // a boss fight draws helpers in
         const best = help >= 0 ? help : near.length ? near[Math.random() < 0.55 ? 0 : Math.floor(Math.random() * Math.min(3, near.length))][1] : -1;
-        if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
+        if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + (isBoss(best) ? 120000 : rnd(20000, 45000)); return; }
       }
       if (r < me.keen + me.roam) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
         const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000;
         const mx = (me.x + p.x) / 2, my = (me.y + p.y) / 2, L = Math.hypot(p.x - me.x, p.y - me.y), o = rnd(-0.3, 0.3) * L;
         const wx = mx - (p.y - me.y) / (L || 1) * o, wy = my + (p.x - me.x) / (L || 1) * o;
         me.via = L > 200 && G.canStand(wx, wy, 10) ? { x: wx, y: wy } : null; me.pauseT = 0;
-        if (me.mount && L > 450 && Math.random() < 0.8) me.riding = me.mount; // a long way: hop on return;
+        if (me.mount && L > 450 && Math.random() < 0.8) me.riding = me.mount; // a long way: hop on
+        return;
       }
       me.mode = "rest"; me.until = now + rnd(8000, 20000);
       if (Math.random() < 0.5) { me.em = { k: pick(EMOTES), i: ++me.ei, t: Date.now() }; }
@@ -138,7 +171,8 @@ function startWorldBots(port) {
       if (G.canStand(nx, ny, 10)) { me.x = nx; me.y = ny; }
       else if (G.canStand(nx, me.y, 10)) me.x = nx; else if (G.canStand(me.x, ny, 10)) me.y = ny;
       else { path = null; return false; }
-      if (Math.abs(ux - uy) > 0.12) me.face = ux - uy < 0 ? -1 : 1; // the game's own facing rule (render.js sface): the view is slanted me.vx = Math.round(ux * speed()); me.vy = Math.round(uy * speed());
+      if (Math.abs(ux - uy) > 0.12) me.face = ux - uy < 0 ? -1 : 1; // the game's own facing rule (render.js sface): the view is slanted
+      me.vx = Math.round(ux * speed()); me.vy = Math.round(uy * speed());
       return true;
     }
     const stuck = () => Date.now() - lastProg > 4000; // no real progress toward the goal for 4 s
@@ -149,7 +183,7 @@ function startWorldBots(port) {
       const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
       let moving = false;
       if (me.mode === "scroll" && now > me.until) { // a Hearth Scroll: gone from the field, standing in Hearthvale
-        zone = "town"; G = TG; me.mobs = null; me.humans.clear(); me.tgt = -1; path = null;
+        zone = "town"; G = TG; me.townAt = now; me.wb = null; me.mobs = null; me.humans.clear(); me.tgt = -1; path = null;
         me.x = TOWN.arrive[0] + rnd(-20, 20); me.y = TOWN.arrive[1] + rnd(-20, 20);
         // sell at Ilsa's first; now and then the healer, the storage keeper or the smith; then Tobin for the fare back
         me.todo = [{ p: TOWN.shop, w: rnd(6000, 14000), em: "thx" }];
@@ -176,6 +210,11 @@ function startWorldBots(port) {
           }
         }
       } else if (me.mode !== "scroll" && now > me.until) choose();
+      if (me.mode === "follow") { // walk to a spot beside the leader
+        const L = team.get(me.lead);
+        if (!L || L.zone !== zone) me.until = 0;
+        else { const a = me.k * 2.1; moving = step(dt, L.x + Math.cos(a) * 45, L.y + Math.sin(a) * 35, 20); if (!moving) me.until = 0; }
+      }
       if (me.mode === "loot") { moving = step(dt, me.tx, me.ty, 6); if (!moving && me.until - now > 1500) me.until = now + rnd(600, 1400); }
       if (me.mode === "walk") {
         if (now < (me.pauseT || 0)) moving = false; // a short stop to look around
@@ -184,12 +223,12 @@ function startWorldBots(port) {
         else { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
       }
       if (me.mode === "hunt") {
-        const tm = me.mobs && me.mobs[me.tgt];
+        const tm = mob(me.tgt);
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
           me.bag += rnd(4, 9); me.chain = Math.random() < me.keen; me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
-          const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
+          const m = mob(me.tgt), reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
           const d0 = Math.hypot(m[0] - me.x, m[1] - me.y);
           // a ranger or arcanist steps back when the monster gets right up close, then shoots again from range
           if (reach > 100 && d0 < 50 && !me.kite && now > (me.kiteT || 0) && Math.random() < 0.6) {
@@ -204,11 +243,15 @@ function startWorldBots(port) {
           else if (dm <= reach + 30 && !me.cs && SKILL[cls] && now > hitT && Math.random() < 0.22) { me.cs = SKILL[cls]; hitT = now + rnd(500, 800); } // show the cast first
           else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
             hitT = now + SWING[cls] * rnd(0.85, 1.2); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
-            const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
+            const boss = isBoss(me.tgt), wbHit = !!(me.wb && me.tgt === me.wb.i);
+            const mhp = (G.mobs && G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
             if (me.fightM !== me.tgt) { me.fightM = me.tgt; me.fightT = now; }
             // a long fight (an elite, or a tough one for this level) gets finished the way a player would: harder hits
-            const boost = (me.cs ? rnd(1.5, 1.9) : 1) * (1 + Math.max(0, (now - me.fightT - 9000) / 4000)); me.cs = null;
-            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950) * boost) }); if (me.hx.length > 6) me.hx.shift(); cast++;
+            const boost = (me.cs ? rnd(1.5, 1.9) : 1) * (boss ? 1 : 1 + Math.max(0, (now - me.fightT - 9000) / 4000)); me.cs = null;
+            // a boss is a real fight: about 35 hits for one helper (a party of three takes it in about a quarter of a minute);
+            // on a world boss a helper only chips in, so the real players there do most of the work
+            const base = wbHit ? rnd(14, 26) + me.lv * 2.2 : boss ? mhp / rnd(28, 40) : Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13));
+            me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(base * SWING[cls] / 950 * boost) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
       }
@@ -226,6 +269,7 @@ function startWorldBots(port) {
       // the connection quality dot: a real ping wanders a little and spikes now and then (players round it to 10 ms)
       if (Math.random() < 0.2) me.pgNow = Math.max(20, (me.pgNow || me.pg) * 0.8 + me.pg * 0.2 + rnd(-8, 8) + (Math.random() < 0.01 ? rnd(80, 250) : 0));
       const mh = 200 + me.lv * 45;
+      me.zone = zone;
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
