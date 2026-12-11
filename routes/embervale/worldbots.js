@@ -63,6 +63,10 @@ function startWorldBots(port) {
     if (cls === "novice" && me.lv >= 10) [cls, weapon] = pick(CLS.slice(1)); else if (me.lv < 10) [cls, weapon] = CLS[0];
     if (me.lv >= 25) weapon = UPGRADE[weapon] || weapon; else if (weapon === "club" && me.lv >= 6) weapon = "spiked";
     me.ar = me.lv >= 32 ? "plate" : me.lv >= 20 ? "scale" : me.lv >= 8 ? (cls === "arcanist" || cls === "cleric" ? "robe" : "vest") : "tunic";
+    // a mount, as many players own one by then (game js/mount.js): Meadow Hopper from Lv 10, Grey Lupe from Lv 25
+    me.mount = me.lv >= 25 && Math.random() < 0.6 ? "greylupe" : me.lv >= 10 && Math.random() < 0.6 ? "hopper" : null;
+    const MOUNT_SPEED = { hopper: 0.3, greylupe: 0.5 };
+    const speed = () => 150 * (me.riding ? 1 + MOUNT_SPEED[me.riding] : 1);
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
     ({ x: me.x, y: me.y } = spot());
     const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
@@ -79,7 +83,7 @@ function startWorldBots(port) {
     const okMob = (i) => { if ((skip.get(i) || 0) > Date.now()) return false; const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
     function choose() {
       const r = Math.random(), now = Date.now();
-      me.tgt = -1; me.cs = null; path = null; lastProg = now; lastD = 1e9;
+      me.tgt = -1; me.cs = null; me.riding = null; path = null; lastProg = now; lastD = 1e9;
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (now > (me.afkNext || (me.afkNext = now + rnd(360000, 1200000)))) { me.afkNext = now + rnd(600000, 1500000); // now and then away from the keyboard for a bit (another app, a drink): standing, marked away like a hidden tab
         me.mode = "afk"; me.until = now + rnd(30000, 90000); if (Math.random() < 0.4) me.em = { k: "zzz", i: ++me.ei, t: now }; return;
@@ -97,7 +101,8 @@ function startWorldBots(port) {
         const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000;
         const mx = (me.x + p.x) / 2, my = (me.y + p.y) / 2, L = Math.hypot(p.x - me.x, p.y - me.y), o = rnd(-0.3, 0.3) * L;
         const wx = mx - (p.y - me.y) / (L || 1) * o, wy = my + (p.x - me.x) / (L || 1) * o;
-        me.via = L > 200 && G.canStand(wx, wy, 10) ? { x: wx, y: wy } : null; me.pauseT = 0; return;
+        me.via = L > 200 && G.canStand(wx, wy, 10) ? { x: wx, y: wy } : null; me.pauseT = 0;
+        if (me.mount && L > 450 && Math.random() < 0.8) me.riding = me.mount; // a long way: hop on return;
       }
       me.mode = "rest"; me.until = now + rnd(8000, 20000);
       if (Math.random() < 0.5) { me.em = { k: pick(EMOTES), i: ++me.ei, t: Date.now() }; }
@@ -124,12 +129,12 @@ function startWorldBots(port) {
       // of the goal (an overshooting guess makes the game walk the hero past it and back, which looks like twitching)
       const last = gx === tx && gy === ty, cut = last ? Math.min(stopAt, d) : 0;
       me.wp = [Math.round(gx - dx / d * cut), Math.round(gy - dy / d * cut)];
-      const v = Math.min(150 * dt, d), ux = dx / d, uy = dy / d;
+      const v = Math.min(speed() * dt, d), ux = dx / d, uy = dy / d;
       const nx = me.x + ux * v, ny = me.y + uy * v;
       if (G.canStand(nx, ny, 10)) { me.x = nx; me.y = ny; }
       else if (G.canStand(nx, me.y, 10)) me.x = nx; else if (G.canStand(me.x, ny, 10)) me.y = ny;
       else { path = null; return false; }
-      if (Math.abs(ux - uy) > 0.12) me.face = ux - uy < 0 ? -1 : 1; // the game's own facing rule (render.js sface): the view is slanted me.vx = Math.round(ux * 150); me.vy = Math.round(uy * 150);
+      if (Math.abs(ux - uy) > 0.12) me.face = ux - uy < 0 ? -1 : 1; // the game's own facing rule (render.js sface): the view is slanted me.vx = Math.round(ux * speed()); me.vy = Math.round(uy * speed());
       return true;
     }
     const stuck = () => Date.now() - lastProg > 4000; // no real progress toward the goal for 4 s
@@ -210,7 +215,7 @@ function startWorldBots(port) {
       const mh = 200 + me.lv * 45;
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
-        lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
+        lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
