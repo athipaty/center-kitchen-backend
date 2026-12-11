@@ -52,7 +52,7 @@ function startWorldBots(port) {
     const home = zone, HG = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null,
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(),
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
@@ -175,6 +175,12 @@ function startWorldBots(port) {
             me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950)) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
+      }
+      // a real player walks up: now and then a friendly emote back, at most once per player every few minutes
+      for (const [id, h] of me.humans) {
+        if (now - h.t > 5000 || Math.hypot(h.x - me.x, h.y - me.y) > 160 || (me.greet.get(id) || 0) > now) continue;
+        me.greet.set(id, now + 300000);
+        if (Math.random() < 0.5) setTimeout(() => { me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
       if (Math.random() < 0.0004 && me.lv < hi + 4) me.lv++;
