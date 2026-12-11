@@ -56,7 +56,7 @@ function startWorldBots(port) {
     let [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(),
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(),
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     // job and gear that fit the level, as a player's would: a job from Lv 10, the better shop weapons from Lv 25, armour by level
@@ -74,7 +74,8 @@ function startWorldBots(port) {
     s.on("connect", () => { BOT_IDS.add(s.id); s.emit("join", { room: "world", pb: 1 }); });
     s.on("disconnect", () => { clearTimeout(timer); timer = null; });
     s.on("joined", () => { clearTimeout(timer); tick(); });
-    const peer = (m) => { const p = m && m.presence; if (!p || BOT_IDS.has(m.peer)) return; if (p.z === zone) me.humans.set(m.peer, { x: +p.x || 0, y: +p.y || 0, t: Date.now() }); else me.humans.delete(m.peer); };
+    const peer = (m) => { const p = m && m.presence; if (!p) return;
+      if (BOT_IDS.has(m.peer)) { if (p.z === zone && Number.isInteger(p.tg)) me.pals.set(m.peer, { x: +p.x || 0, y: +p.y || 0, tg: p.tg, t: Date.now() }); else me.pals.delete(m.peer); return; } if (p.z === zone) me.humans.set(m.peer, { x: +p.x || 0, y: +p.y || 0, t: Date.now() }); else me.humans.delete(m.peer); };
     s.on("peer", peer);
     s.on("peers", (b) => { if (b && Array.isArray(b.p)) for (const m of b.p) peer(m); });
     s.on("left", (m) => m && me.humans.delete(m.peer));
@@ -94,7 +95,10 @@ function startWorldBots(port) {
         const near = [];
         for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < 900) near.push([d, i]); }
         near.sort((a, b) => a[0] - b[0]);
-        const best = near.length ? near[Math.random() < 0.55 ? 0 : Math.floor(Math.random() * Math.min(3, near.length))][1] : -1;
+        // now and then help another helper nearby with its fight, as friends hunting together do (never a real player's)
+        let help = -1;
+        if (Math.random() < 0.25) for (const [, q] of me.pals) if (Date.now() - q.t < 3000 && Math.hypot(q.x - me.x, q.y - me.y) < 350 && okMob(q.tg)) { help = q.tg; break; }
+        const best = help >= 0 ? help : near.length ? near[Math.random() < 0.55 ? 0 : Math.floor(Math.random() * Math.min(3, near.length))][1] : -1;
         if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
       }
       if (r < me.keen + me.roam) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
