@@ -70,7 +70,12 @@ function startWorldBots(port) {
         for (let i = 0; i < me.mobs.length; i++) if (okMob(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < bd && d < 900) { bd = d; best = i; } }
         if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); return; }
       }
-      if (r < 0.8) { const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000; return; }
+      if (r < 0.8) { // walk somewhere, by a bent route through a point off to one side (players rarely walk a ruler-straight line)
+        const p = spot(); me.mode = "walk"; me.tx = p.x; me.ty = p.y; me.until = now + 40000;
+        const mx = (me.x + p.x) / 2, my = (me.y + p.y) / 2, L = Math.hypot(p.x - me.x, p.y - me.y), o = rnd(-0.3, 0.3) * L;
+        const wx = mx - (p.y - me.y) / (L || 1) * o, wy = my + (p.x - me.x) / (L || 1) * o;
+        me.via = L > 200 && G.canStand(wx, wy, 10) ? { x: wx, y: wy } : null; me.pauseT = 0; return;
+      }
       me.mode = "rest"; me.until = now + rnd(8000, 20000);
       if (Math.random() < 0.5) { me.em = { k: pick(EMOTES), i: ++me.ei, t: Date.now() }; }
     }
@@ -106,7 +111,12 @@ function startWorldBots(port) {
       if (now > me.until) choose();
       let moving = false;
       if (me.mode === "loot") { moving = step(dt, me.tx, me.ty, 6); if (!moving && me.until - now > 1500) me.until = now + rnd(600, 1400); }
-      if (me.mode === "walk") { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
+      if (me.mode === "walk") {
+        if (now < (me.pauseT || 0)) moving = false; // a short stop to look around
+        else if (Math.random() < 0.012) { me.pauseT = now + rnd(500, 2200); lastProg = now + 2200; }
+        else if (me.via) { moving = step(dt, me.via.x, me.via.y, 24); if (!moving || stuck()) { me.via = null; lastProg = now; lastD = 1e9; moving = true; } }
+        else { moving = step(dt, me.tx, me.ty, 8); if (!moving || stuck()) me.until = 0; }
+      }
       if (me.mode === "hunt") {
         const tm = me.mobs && me.mobs[me.tgt];
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
