@@ -69,6 +69,7 @@ function startWorldBots(port) {
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
+    me.autoP = me.lead < 0 && !Object.values(LEADS).includes(k) && Math.random() < 0.55; me.autoT = Date.now() + rnd(20000, 300000); me.patience = rnd(15000, 40000);
     { const L = team.get(me.lead); if (L) me.lv = Math.max(lo, Math.min(hi + 2, L.lv + Math.round(rnd(-2, 2)))); else me.lead = -1; } // a party of about the same level
     // job and gear that fit the level, as a player's would: a job from Lv 10, the better shop weapons from Lv 25, armour by level
     if (cls === "novice" && me.lv >= 10) [cls, weapon] = pick(CLS.slice(1)); else if (me.lv < 10) [cls, weapon] = CLS[0];
@@ -118,7 +119,31 @@ function startWorldBots(port) {
         }
       }
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
-      if (now > (me.afkNext || (me.afkNext = now + rnd(360000, 1200000)))) { me.afkNext = now + rnd(600000, 1500000); // now and then away from the keyboard for a bit (another app, a drink): standing, marked away like a hidden tab
+      // an "auto player": about half the heroes on their own switch the game's auto-hunt on for long spells, then play by
+      // hand for a while. Stay here camps one spot (monsters within AUTOSTAY_R 260 px of it, back to it to wait for
+      // respawns); Roam always takes the nearest monster. No wandering and no emotes while it runs.
+      if (me.autoP && zone !== "town" && zone !== "capital" && now > (me.autoT || 0)) {
+        if (me.auto) { me.auto = null; me.autoT = now + rnd(240000, 720000); }
+        else { me.auto = Math.random() < 0.65 ? "stay" : "roam"; me.at = { x: me.x, y: me.y, z: zone }; me.autoT = now + rnd(480000, 1500000); }
+      }
+      if (me.auto && me.at.z !== zone) me.at = { x: me.x, y: me.y, z: zone }; // after a town trip: a new spot
+      if (me.auto && me.hp >= 72 && me.mobs) {
+        let best = -1, bd = me.auto === "stay" ? 260 : 1400;
+        for (let i = 0; i < me.mobs.length; i++) if (okMob(i) && !isBoss(i)) {
+          const m = me.mobs[i], d = me.auto === "stay" ? Math.hypot(m[0] - me.at.x, m[1] - me.at.y) : Math.hypot(m[0] - me.x, m[1] - me.y);
+          if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) { me.mode = "hunt"; me.tgt = best; me.until = now + rnd(20000, 45000); me.atWait = 0; return; }
+        // nothing comes back to this spot for a while: the player picks a new one near the closest monster
+        if (me.auto === "stay" && now - (me.atWait || (me.atWait = now)) > me.patience) {
+          let nd = 1400, ni = -1;
+          for (let i = 0; i < me.mobs.length; i++) if (okMob(i) && !isBoss(i)) { const d = Math.hypot(me.mobs[i][0] - me.x, me.mobs[i][1] - me.y); if (d < nd) { nd = d; ni = i; } }
+          if (ni >= 0) { me.at = { x: me.mobs[ni][0], y: me.mobs[ni][1], z: zone }; me.atWait = 0; }
+        }
+        if (me.auto === "stay" && Math.hypot(me.at.x - me.x, me.at.y - me.y) > 40) { me.mode = "walk"; me.tx = me.at.x; me.ty = me.at.y; me.via = null; me.pauseT = 0; me.until = now + 20000; return; }
+        if (me.auto === "stay") { me.mode = "idle"; me.until = now + rnd(900, 1600); return; } // waiting for a respawn
+      }
+      if (!me.auto && now > (me.afkNext || (me.afkNext = now + rnd(360000, 1200000)))) { me.afkNext = now + rnd(600000, 1500000); // now and then away from the keyboard for a bit (another app, a drink): standing, marked away like a hidden tab
         me.mode = "afk"; me.until = now + rnd(30000, 90000); if (Math.random() < 0.4) me.em = { k: "zzz", i: ++me.ei, t: now }; return;
       }
       if (me.hp < 72) { me.mode = "rest"; me.until = now + rnd(9000, 16000); return; } // sit down to heal, as players do
@@ -282,7 +307,7 @@ function startWorldBots(port) {
       for (const [id, h] of me.humans) {
         if (now - h.t > 5000 || Math.hypot(h.x - me.x, h.y - me.y) > 160 || (me.greet.get(id) || 0) > now) continue;
         me.greet.set(id, now + 300000);
-        if (Math.random() < 0.5) setTimeout(() => { me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
+        if (Math.random() < (me.auto ? 0.15 : 0.5)) setTimeout(() => { me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
       if (Math.random() < 0.0004 && me.lv < hi + 4) { // a level up (the game shows the pillar of light); players often cheer
