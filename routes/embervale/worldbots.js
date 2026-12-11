@@ -1,6 +1,6 @@
 // World bots (game v2.3.309, owner request): a few helper heroes that hunt in the fields so new players find the world
-// busy. They are open about what they are: every name ends in "(bot)", the game shows them as bots and leaves them out
-// of "N online", and the server leaves them out of its player count. They never chat, trade, party or take invites.
+// busy. Their names are plain hero names (owner request: no "(bot)" tag); the game still lists them as helper bots in
+// the online list, and the server leaves them out of its own player count (the owner's alerts). They never chat, trade, party or take invites.
 //
 // They run inside this server as ordinary socket.io clients of /embervale, so they go through the same join and
 // presence path as a real game (the server's monsters fight them back). Turned on with environment variables:
@@ -43,7 +43,7 @@ function startWorldBots(port) {
     let [zone, lo, hi] = ZONE_PLAN[k % ZONE_PLAN.length];
     if (!groundOf(zone)) zone = "meadow";
     const G = groundOf(zone), [cls, weapon] = CLS[k % CLS.length];
-    const name = `${NAMES[k % NAMES.length]} (bot)`.slice(0, 16);
+    const name = NAMES[k % NAMES.length];
     const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: ARMOR[Math.min(ARMOR.length - 1, Math.floor(lo / 8))], h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
