@@ -49,6 +49,9 @@ function startWorldBots(port) {
   // where a Hearth Scroll or Tobin's fare puts a hero (town.json; the town has no monsters so world.json leaves it out)
   let TOWN = null, TG = null;
   try { TOWN = require("./town.json"); TG = Object.assign(Object.create(ZoneSim.prototype), { id: "town", Z: { w: TOWN.w, h: TOWN.h, t: Buffer.from(TOWN.t, "base64") }, wade: true }); } catch { TOWN = null; }
+  // Aurelmark, the capital west of Hearthvale through the west gate (capital.json, dumped from the game like town.json)
+  let CAP = null, CG = null;
+  try { CAP = require("./capital.json"); CG = Object.assign(Object.create(ZoneSim.prototype), { id: "capital", Z: { w: CAP.w, h: CAP.h, t: Buffer.from(CAP.t, "base64") }, wade: true }); } catch { CAP = null; }
   const groundOf = (z) => { if (!ground.has(z)) ground.set(z, hasSim(z) ? new ZoneSim(z) : null); return ground.get(z); };
   console.log(`world bots: ${n} until ${new Date(until).toISOString()}`);
   for (let k = 0; k < n; k++) setTimeout(() => { if (Date.now() < until) bots.push(makeBot(k)); }, 4000 + k * 2500);
@@ -62,7 +65,7 @@ function startWorldBots(port) {
     let [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
-    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(), sc: [], sci: 0,
+    const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), capP: rnd(0.25, 0.6), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(), sc: [], sci: 0,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
@@ -195,6 +198,17 @@ function startWorldBots(port) {
         if (Math.random() < 0.15 && TOWN.smith) me.todo.push({ p: TOWN.smith, w: rnd(5000, 10000) });
         // sometimes hang about the square for a bit before heading off, as players do between errands
         if (Math.random() < 0.35) me.todo.splice(1, 0, { p: [TOWN.arrive[0] + rnd(-90, 90), TOWN.arrive[1] + rnd(-70, 70)], w: rnd(6000, 20000), em: pick(EMOTES) });
+        // now and then on to the capital through the west gate: a few of its keepers (the high levels favour the
+        // refiners), maybe a stroll in the gardens, then back east through the gate to Tobin
+        if (CAP && Math.random() < me.capP) {
+          const S = CAP.stops, keep = me.lv >= 40 ? [S.smith, S.awaken, S.fuse, S.smith, S.shop, S.alchemy] : [S.shop, S.dye, S.library, S.seer, S.alchemy, S.shop];
+          const idle = [S.flowers, S.noble, S.bard, S.herald, S.board];
+          const cap = [{ p: CAP.townGate, w: 300, to: "capital" }];
+          for (let i = rnd(1, 2.99) | 0; i > 0; i--) cap.push({ p: pick(keep), w: rnd(5000, 14000), em: Math.random() < 0.5 ? "thx" : null });
+          if (Math.random() < 0.6) cap.splice(1 + ((Math.random() * cap.length) | 0), 0, { p: pick(idle), w: rnd(5000, 18000), em: Math.random() < 0.5 ? pick(EMOTES) : null });
+          cap.push({ p: CAP.gate, w: 300, to: "town" });
+          me.todo.push(...cap);
+        }
         me.todo.push({ p: TOWN.warp, w: rnd(2000, 4500), back: true });
         me.mode = "town"; me.until = now + 1e9; me.stopT = 0; lastProg = now; lastD = 1e9;
       }
@@ -205,6 +219,9 @@ function startWorldBots(port) {
           if (!moving || stuck()) { me.stopT = now + st.w; moving = false; if (st.em && Math.random() < 0.6) me.em = { k: st.em, i: ++me.ei, t: now }; }
         } else if (now > me.stopT) {
           me.todo.shift(); me.stopT = 0; path = null; lastProg = now; lastD = 1e9;
+          if (st.to === "capital") { zone = "capital"; G = CG; me.x = CAP.arrive[0] + rnd(-16, 16); me.y = CAP.arrive[1] + rnd(-24, 24); }
+          else if (st.to === "town") { zone = "town"; G = TG; me.x = CAP.townBack[0] + rnd(-10, 10); me.y = CAP.townBack[1] + rnd(-20, 20); }
+          if (st.to && !G.canStand(me.x, me.y, 10)) { const a = st.to === "town" ? CAP.townBack : CAP.arrive; me.x = a[0]; me.y = a[1]; }
           if (st.back) { // Tobin's fare: back to the field, bag empty, fully healed
             zone = home; G = HG; me.bag = 0; me.cap = rnd(55, 90); me.hp = 100; me.mobs = null; me.humans.clear();
             me.x = (TOWN.fields[home] || [me.x])[0] + rnd(-20, 20); me.y = (TOWN.fields[home] || [0, me.y])[1] + rnd(-20, 20);
@@ -229,7 +246,8 @@ function startWorldBots(port) {
         const tm = mob(me.tgt);
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
           me.bag += rnd(4, 9); me.chain = Math.random() < me.keen;
-          if (cls === "novice" && me.hp < 92 && Math.random() < 0.5) { me.sc.push({ i: ++me.sci, k: "firstaid" }); if (me.sc.length > 6) me.sc.shift(); me.hp = Math.min(100, me.hp + 12); } // a novice patches up with First Aid me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
+          if (cls === "novice" && me.hp < 92 && Math.random() < 0.5) { me.sc.push({ i: ++me.sci, k: "firstaid" }); if (me.sc.length > 6) me.sc.shift(); me.hp = Math.min(100, me.hp + 12); } // a novice patches up with First Aid
+          me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = mob(me.tgt), reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
