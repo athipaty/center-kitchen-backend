@@ -84,7 +84,7 @@ function startWorldBots(port) {
     const okMob = (i) => { if ((skip.get(i) || 0) > Date.now()) return false; const m = me.mobs && me.mobs[i]; const g = G.mobs[i]; return m && !(m[3] & 1) && i < G.base && g && !g.d?.boss && !g.d?.mini && !g.lead && !nearHuman(m[0], m[1]); }; // never a boss, a mini-boss or its escort
     function choose() {
       const r = Math.random(), now = Date.now();
-      me.tgt = -1; me.cs = null; me.riding = null; path = null; lastProg = now; lastD = 1e9;
+      me.tgt = -1; me.cs = null; me.riding = null; me.kite = null; path = null; lastProg = now; lastD = 1e9;
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       if (now > (me.afkNext || (me.afkNext = now + rnd(360000, 1200000)))) { me.afkNext = now + rnd(600000, 1500000); // now and then away from the keyboard for a bit (another app, a drink): standing, marked away like a hidden tab
         me.mode = "afk"; me.until = now + rnd(30000, 90000); if (Math.random() < 0.4) me.em = { k: "zzz", i: ++me.ei, t: now }; return;
@@ -190,7 +190,14 @@ function startWorldBots(port) {
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
           const m = me.mobs[me.tgt], reach = cls === "arcanist" || cls === "ranger" ? 180 : 40;
-          moving = step(dt, m[0], m[1], reach);
+          const d0 = Math.hypot(m[0] - me.x, m[1] - me.y);
+          // a ranger or arcanist steps back when the monster gets right up close, then shoots again from range
+          if (reach > 100 && d0 < 50 && !me.kite && now > (me.kiteT || 0) && Math.random() < 0.6) {
+            const kx = me.x + (me.x - m[0]) / (d0 || 1) * 110, ky = me.y + (me.y - m[1]) / (d0 || 1) * 110;
+            me.kiteT = now + 5000; if (G.canStand(kx, ky, 10) && G.lineClear(me.x, me.y, kx, ky, 10)) me.kite = { x: kx, y: ky };
+          }
+          if (me.kite) { moving = step(dt, me.kite.x, me.kite.y, 6); if (!moving || now > me.kiteT - 3500) { me.kite = null; moving = false; } }
+          else moving = step(dt, m[0], m[1], reach);
           const dm = Math.hypot(m[0] - me.x, m[1] - me.y);
           if (moving && stuck()) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; moving = false; }
           else if (!moving && dm > reach + 30) { skip.set(me.tgt, Date.now() + 60000); me.until = 0; } // walled off: try another
