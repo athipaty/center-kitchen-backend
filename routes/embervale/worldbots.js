@@ -184,7 +184,9 @@ function startWorldBots(port) {
           else if (dm <= reach + 30 && now > hitT) { // a hit every ~0.9 s, only when really in reach
             hitT = now + SWING[cls] * rnd(0.85, 1.2); { const fx = m[0] - me.x - (m[1] - me.y); if (Math.abs(fx) > 12) me.face = fx < 0 ? -1 : 1; }
             const mhp = (G.mobs[me.tgt] && G.mobs[me.tgt].d.hp) || 100; // about ten hits a monster, like a hero who belongs in this field
-            const boost = me.cs ? rnd(1.5, 1.9) : 1; me.cs = null;
+            if (me.fightM !== me.tgt) { me.fightM = me.tgt; me.fightT = now; }
+            // a long fight (an elite, or a tough one for this level) gets finished the way a player would: harder hits
+            const boost = (me.cs ? rnd(1.5, 1.9) : 1) * (1 + Math.max(0, (now - me.fightT - 9000) / 4000)); me.cs = null;
             me.hx.push({ i: ++me.hi, m: me.tgt, d: Math.round(Math.max(rnd(14, 26) + me.lv * 2.2, mhp / rnd(8, 13) * SWING[cls] / 950) * boost) }); if (me.hx.length > 6) me.hx.shift(); cast++;
           }
         }
