@@ -205,10 +205,12 @@ function startWorldBots(port) {
         me.lv++; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
       }
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
+      // the connection quality dot: a real ping wanders a little and spikes now and then (players round it to 10 ms)
+      if (Math.random() < 0.2) me.pgNow = Math.max(20, (me.pgNow || me.pg) * 0.8 + me.pg * 0.2 + rnd(-8, 8) + (Math.random() < 0.01 ? rnd(80, 250) : 0));
       const mh = 200 + me.lv * 45;
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
-        lv: me.lv, pg: me.pg, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
+        lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? 150 : 0, ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
