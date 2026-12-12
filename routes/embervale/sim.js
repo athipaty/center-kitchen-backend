@@ -293,10 +293,18 @@ class ZoneSim {
     for (const t of T) { const q = dist(m, t); if (q < dp) { dp = q; tg = t; } }
     const slow = m.slowUntil > this.now ? 0.4 : 1;
     if (m.slamAt) { if (this.now >= m.slamAt) { m.slamAt = 0; m.slamT = this.now + 7; this.event("s", m); } return; }
-    if (!tg) { if (m.state === "chase") m.state = "idle"; }
+    if (!tg) { if (m.state === "chase") { m.state = "idle"; if (d.boss || d.world || m.world) { m.sx = m.x; m.sy = m.y; m.calmT = this.now; } } }
     else if (m.state !== "chase" && d.aggro && dp < 170) m.state = "chase";
+    // (game v2.3.316, owner request) a boss never runs home to heal: it keeps after its target wherever that goes; if
+    // everyone gets well away it simply stops where it is (that spot becomes its new home), and after 40 s with nobody
+    // fighting it, it is back to full health right there
+    const big = d.boss || d.world || m.world;
+    if (big && m.state === "chase") m.calmT = this.now;
+    if (big && m.state !== "chase" && m.hp < d.hp && this.now - (m.calmT || this.now) > 40) { m.hp = d.hp; m.dmg = new Map(); m.pty = new Map(); }
+    if (big && m.state === "return") { m.state = "idle"; m.sx = m.x; m.sy = m.y; }
     if (m.state === "chase" && tg) {
-      if (Math.hypot(m.x - m.sx, m.y - m.sy) > (m.world ? 900 : 520) || dp > (m.world ? 900 : 600)) m.state = "return";
+      if (big && dp > 900) { m.state = "idle"; m.sx = m.x; m.sy = m.y; m.calmT = this.now; m.moving = false; }
+      else if (!big && (Math.hypot(m.x - m.sx, m.y - m.sy) > 520 || dp > 600)) m.state = "return";
       else {
         if (d.boss && !m.world && dp > 110 && dp < 430) { if (!m.mvT) m.mvT = this.now + rnd(8, 12); else if (this.now > m.mvT && this.bossMove(m, tg)) return; }
         if (d.boss && this.now > m.slamT && dp < 160) { m.slamAt = this.now + 1.1; this.event("w", m); return; }
