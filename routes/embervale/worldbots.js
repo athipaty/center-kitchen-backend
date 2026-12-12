@@ -26,6 +26,8 @@ const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cle
 // a buff (or a burst round them) as a fight starts, now and then
 const OPENER = { warden: "ironwill", arcanist: "frostnova", ranger: "hawkeye", cleric: "blessing" };
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
+// the game's refine odds (js/data.js REFINE_CHANCE at Brannoc up to +7; js/royal.js ROYAL_REFINE at Garrow in the capital)
+const REFINE_CHANCE = [0, 1, 1, 1, 1, 0.9, 0.75, 0.55, 0.4, 0.25, 0.15], ROYAL_REFINE = [0, 1, 1, 1, 1, 0.95, 0.8, 0.6, 0.45, 0.3, 0.2];
 // parties (owner request): a trio in the meadow (0 leads 1 and 2) and a pair in
 // the woods (4 leads 5); followers keep near their leader, fight what it fights and go to town when it does
 const LEADS = { 1: 0, 2: 0, 5: 4 };
@@ -69,6 +71,7 @@ function startWorldBots(port) {
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
+    me.wr = me.lv < 15 ? Math.floor(rnd(0, 3)) : me.lv < 40 ? Math.floor(rnd(2, 6)) : Math.floor(rnd(4, 8)); me.rf = null; me.rfi = 0; me.rfLeft = 0;
     me.autoP = me.lead < 0 && !Object.values(LEADS).includes(k) && Math.random() < 0.55; me.autoT = Date.now() + rnd(20000, 300000); me.patience = rnd(15000, 40000);
     { const L = team.get(me.lead); if (L) me.lv = Math.max(lo, Math.min(hi + 2, L.lv + Math.round(rnd(-2, 2)))); else me.lead = -1; } // a party of about the same level
     // job and gear that fit the level, as a player's would: a job from Lv 10, the better shop weapons from Lv 25, armour by level
@@ -118,6 +121,7 @@ function startWorldBots(port) {
           me.mode = "idle"; me.until = now + rnd(700, 1500); return;
         }
       }
+      if (TOWN && me.jobDue && zone !== "town" && zone !== "capital" && !L) { me.mode = "scroll"; me.until = now + rnd(1500, 3000); return; } // Lv 10: off to take a job
       if (TOWN && me.bag >= me.cap) { me.mode = "scroll"; me.until = now + rnd(1200, 2200); return; } // too heavy: home to sell
       // an "auto player": about half the heroes on their own switch the game's auto-hunt on for long spells, then play by
       // hand for a while. Stay here camps one spot (monsters within AUTOSTAY_R 260 px of it, back to it to wait for
@@ -220,16 +224,18 @@ function startWorldBots(port) {
         me.todo = [{ p: TOWN.shop, w: rnd(6000, 14000), em: "thx" }];
         if (Math.random() < 0.3 && TOWN.heal) me.todo.push({ p: TOWN.heal, w: rnd(3000, 6000) });
         if (Math.random() < 0.25 && TOWN.storage) me.todo.push({ p: TOWN.storage, w: rnd(4000, 9000) });
-        if (Math.random() < 0.15 && TOWN.smith) me.todo.push({ p: TOWN.smith, w: rnd(5000, 10000) });
+        if (Math.random() < (me.lv >= 10 ? 0.4 : 0.1) && TOWN.smith && me.wr < 7) me.todo.push({ p: TOWN.smith, w: rnd(5000, 10000), refine: 1 }); // a try or three at Brannoc's anvil
+        // a novice that reached Lv 10: first to Guildmaster Corvin at the Guild Hall to take a job
+        if (me.jobDue && TOWN.job) me.todo.unshift({ p: TOWN.job, w: rnd(7000, 12000), job: 1 });
         // sometimes hang about the square for a bit before heading off, as players do between errands
         if (Math.random() < 0.35) me.todo.splice(1, 0, { p: [TOWN.arrive[0] + rnd(-90, 90), TOWN.arrive[1] + rnd(-70, 70)], w: rnd(6000, 20000), em: pick(EMOTES) });
         // now and then on to the capital through the west gate: a few of its keepers (the high levels favour the
         // refiners), maybe a stroll in the gardens, then back east through the gate to Tobin
         if (CAP && Math.random() < me.capP) {
-          const S = CAP.stops, keep = me.lv >= 40 ? [S.smith, S.awaken, S.fuse, S.smith, S.shop, S.alchemy] : [S.shop, S.dye, S.library, S.seer, S.alchemy, S.shop];
+          const S = CAP.stops, keep = me.lv >= 40 || me.wr >= 7 ? [S.smith, S.awaken, S.fuse, S.smith, S.shop, S.alchemy] : [S.shop, S.dye, S.library, S.seer, S.alchemy, S.shop];
           const idle = [S.flowers, S.noble, S.bard, S.herald, S.board];
           const cap = [{ p: CAP.townGate, w: 300, to: "capital" }];
-          for (let i = rnd(1, 2.99) | 0; i > 0; i--) cap.push({ p: pick(keep), w: rnd(5000, 14000), em: Math.random() < 0.5 ? "thx" : null });
+          for (let i = rnd(1, 2.99) | 0; i > 0; i--) { const q = pick(keep); cap.push({ p: q, w: rnd(5000, 14000), em: Math.random() < 0.5 ? "thx" : null, ...(q === S.smith && me.wr < 10 ? { refine: 2 } : {}) }); }
           if (Math.random() < 0.6) cap.splice(1 + ((Math.random() * cap.length) | 0), 0, { p: pick(idle), w: rnd(5000, 18000), em: Math.random() < 0.5 ? pick(EMOTES) : null });
           cap.push({ p: CAP.gate, w: 300, to: "town" });
           me.todo.push(...cap);
@@ -241,7 +247,23 @@ function startWorldBots(port) {
         const st = me.todo[0];
         if (!me.stopT) { // walking to the next keeper (or as near as the counter lets a hero stand)
           moving = step(dt, st.p[0], st.p[1], 40);
-          if (!moving || stuck()) { me.stopT = now + st.w; moving = false; if (st.em && Math.random() < 0.6) me.em = { k: st.em, i: ++me.ei, t: now }; }
+          if (!moving || stuck()) { me.stopT = now + st.w; moving = false; if (st.em && Math.random() < 0.6) me.em = { k: st.em, i: ++me.ei, t: now };
+            if (st.job && cls === "novice") { // the job change: a new job and its weapon and clothes, a cheer and the job's first skill
+              me.jobDue = false; [cls, weapon] = pick(CLS.slice(1)); me.ar = cls === "arcanist" || cls === "cleric" ? "robe" : "vest";
+              setTimeout(() => { me.em = { k: pick(["star", "gg", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1500, 3000));
+              setTimeout(() => { me.sc.push({ i: ++me.sci, k: OPENER[cls] }); if (me.sc.length > 6) me.sc.shift(); }, rnd(4000, 6000));
+            }
+            if (st.refine) { me.rfLeft = 1 + Math.floor(rnd(0, 3)); me.rfT = now + rnd(1500, 3000); me.rfRoyal = st.refine === 2; me.stopT = now + Math.max(st.w, me.rfLeft * 5000 + 2500); }
+          }
+        } else if (me.rfLeft > 0 && now > me.rfT) { // one try at the anvil: the game shows the strikes, the sound and +N! or −1 to everyone near
+          const next = me.wr + 1, odds = (me.rfRoyal ? ROYAL_REFINE : REFINE_CHANCE)[next] ?? 0;
+          if (next > (me.rfRoyal ? 10 : 7)) me.rfLeft = 0;
+          else {
+            const ok = Math.random() < odds; me.wr = ok ? next : Math.max(0, me.wr - 1); me.rf = { i: ++me.rfi, ok: ok ? 1 : 0, id: weapon, n: next };
+            me.rfLeft--; me.rfT = now + rnd(4200, 6500);
+            if (!ok) me.rfLeft = Math.random() < 0.5 ? 0 : me.rfLeft; // a fail: often enough for today
+            if (ok && next >= 6 || !ok) setTimeout(() => { me.em = { k: ok ? pick(["star", "wow", "gg"]) : pick(["cry", "sweat", "angry"]), i: ++me.ei, t: Date.now() }; }, 2200);
+          }
         } else if (now > me.stopT) {
           me.todo.shift(); me.stopT = 0; path = null; lastProg = now; lastD = 1e9;
           if (st.to === "capital") { zone = "capital"; G = CG; me.x = CAP.arrive[0] + rnd(-16, 16); me.y = CAP.arrive[1] + rnd(-24, 24); }
@@ -311,7 +333,7 @@ function startWorldBots(port) {
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
       if (Math.random() < 0.0004 && me.lv < hi + 4) { // a level up (the game shows the pillar of light); players often cheer
-        me.lv++; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
+        me.lv++; if (cls === "novice" && me.lv >= 10) me.jobDue = true; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
       }
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       // the connection quality dot: a real ping wanders a little and spikes now and then (players round it to 10 ms)
@@ -322,7 +344,7 @@ function startWorldBots(port) {
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
-        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ts: now });
+        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
     return { stop: () => { gone = true; clearTimeout(timer); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
