@@ -15,6 +15,8 @@ const ZONE_PLAN = [
   ["woods", 11, 18], ["woods", 12, 20], ["farms", 9, 18], ["coast", 68, 80],
   ["fen", 56, 70], ["dunes", 21, 32], ["frost", 43, 55], ["heights", 6, 15],
 ];
+// the fields by the levels they suit (game js/data.js lvl): a hero on its own moves on to the next one as it outgrows its field
+const FIELDS = [["meadow", 1, 10], ["heights", 6, 15], ["farms", 9, 18], ["woods", 11, 20], ["dunes", 21, 32], ["frost", 43, 55], ["fen", 56, 70], ["coast", 68, 80]];
 const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
 const HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
@@ -63,7 +65,7 @@ function startWorldBots(port) {
   function makeBot(k) {
     let [zone, lo, hi] = ZONE_PLAN[k % ZONE_PLAN.length];
     if (!groundOf(zone)) zone = "meadow";
-    const home = zone, HG = groundOf(zone);
+    let home = zone, HG = groundOf(zone);
     let [cls, weapon] = CLS[k % CLS.length];
     let G = HG; // the ground the bot is on now: its field, or Hearthvale while it sells its loot
     const name = NAMES[k % NAMES.length];
@@ -71,6 +73,8 @@ function startWorldBots(port) {
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
       ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
+    // play sessions, as people play: on for 40–140 minutes, then away for a few (party members come and go with their leader)
+    me.replyT = new Map(); me.off = false; me.bye = 0; me.sessEnd = Date.now() + rnd(10, 140) * 60000;
     me.wr = me.lv < 15 ? Math.floor(rnd(0, 3)) : me.lv < 40 ? Math.floor(rnd(2, 6)) : Math.floor(rnd(4, 8)); me.rf = null; me.rfi = 0; me.rfLeft = 0;
     me.autoP = me.lead < 0 && !Object.values(LEADS).includes(k) && Math.random() < 0.55; me.autoT = Date.now() + rnd(20000, 300000); me.patience = rnd(15000, 40000);
     { const L = team.get(me.lead); if (L) me.lv = Math.max(lo, Math.min(hi + 2, L.lv + Math.round(rnd(-2, 2)))); else me.lead = -1; } // a party of about the same level
@@ -86,12 +90,29 @@ function startWorldBots(port) {
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
     ({ x: me.x, y: me.y } = spot());
     const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
-    let timer = null, gone = false;
+    let timer = null, gone = false, offT = null;
     s.on("connect", () => { BOT_IDS.add(s.id); s.emit("join", { room: "world", pb: 1 }); });
     s.on("disconnect", () => { clearTimeout(timer); timer = null; });
     s.on("joined", () => { clearTimeout(timer); tick(); });
     const peer = (m) => { const p = m && m.presence; if (!p) return;
-      if (BOT_IDS.has(m.peer)) { if (p.z === zone && Number.isInteger(p.tg)) me.pals.set(m.peer, { x: +p.x || 0, y: +p.y || 0, tg: p.tg, t: Date.now() }); else me.pals.delete(m.peer); return; } if (p.z === zone) me.humans.set(m.peer, { x: +p.x || 0, y: +p.y || 0, t: Date.now() }); else me.humans.delete(m.peer); };
+      if (BOT_IDS.has(m.peer)) { if (p.z === zone && Number.isInteger(p.tg)) me.pals.set(m.peer, { x: +p.x || 0, y: +p.y || 0, tg: p.tg, t: Date.now() }); else me.pals.delete(m.peer); return; } if (p.z === zone) {
+        // a real player's emote (game js/net.js doEmote: em {i, k, t}): a new one near a bot may get an answer
+        const o = me.humans.get(m.peer), e = p.em && typeof p.em.k === "string" ? p.em : null;
+        me.humans.set(m.peer, { x: +p.x || 0, y: +p.y || 0, t: Date.now(), ei: e ? e.i : o && o.ei, mv: !!p.mv });
+        if (e && o && e.i !== o.ei && Date.now() - (+e.t || 0) < 8000) onHumanEmote(m.peer, e.k, +p.x || 0, +p.y || 0);
+      } else me.humans.delete(m.peer); };
+    // answering a real player's emote the way people do: a wave back for a wave, a heart for a heart, a gg for a gg
+    const REPLY = { hi: ["hi", "smile"], heart: ["heart", "smile"], gg: ["gg", "thx"], thx: ["smile", "heart", "ok"], wow: ["star", "lol"], lol: ["lol", "smile"],
+      party: ["party", "star"], cry: ["heart"], sry: ["ok", "smile"], star: ["thx", "smile"], smile: ["smile", "heart"], ok: ["ok", "smile"], flower: ["heart", "thx"], cool: ["ok", "cool"], sos: null, angry: null, no: null };
+    const faceTo = (x, y) => { const fx = x - me.x - (y - me.y); if (Math.abs(fx) > 8) me.face = fx < 0 ? -1 : 1; }; // the game's slanted facing rule
+    function onHumanEmote(id, k, x, y) {
+      if (me.off || me.mode === "afk" || Math.hypot(x - me.x, y - me.y) > 220) return;
+      const now = Date.now(); if ((me.replyT.get(id) || 0) > now) return;
+      const opts = REPLY[k] === undefined ? ["smile", "hi", "note"] : REPLY[k]; if (!opts) return;
+      if (Math.random() > (me.auto ? 0.45 : 0.75)) return; // busy auto-hunting: answers less often
+      me.replyT.set(id, now + 20000);
+      setTimeout(() => { if (me.off || gone) return; faceTo(x, y); me.em = { k: pick(opts), i: ++me.ei, t: Date.now() }; }, rnd(700, 2400));
+    }
     s.on("peer", peer);
     s.on("peers", (b) => { if (b && Array.isArray(b.p)) for (const m of b.p) peer(m); });
     s.on("left", (m) => m && me.humans.delete(m.peer));
@@ -213,10 +234,33 @@ function startWorldBots(port) {
     const stuck = () => Date.now() - lastProg > 4000; // no real progress toward the goal for 4 s
     const skip = new Map(); // monster index -> until when this bot leaves it alone (it could not reach it)
     let lastT = Date.now(), hitT = 0, cast = 0;
+    // logging off: the hero leaves the world (the game shows them gone); back in a few minutes where they left off
+    function logOff(ms) {
+      me.off = true; me.bye = 0; clearTimeout(timer); timer = null; BOT_IDS.delete(s.id);
+      me.humans.clear(); me.pals.clear(); me.mobs = null; me.wb = null; me.tgt = -1; me.auto = null; me.cs = null; path = null;
+      try { s.disconnect(); } catch { /* ignore */ }
+      clearTimeout(offT); offT = ms > 0 ? setTimeout(logOn, ms) : null;
+    }
+    function logOn() {
+      if (gone || Date.now() >= until) return;
+      { const L = me.lead >= 0 ? team.get(me.lead) : null; if (L && L.off) return; } // the leader is away: wait for it (it calls the party back)
+      const now = Date.now(); me.off = false; me.hp = 100; me.sessEnd = now + rnd(40, 140) * 60000;
+      me.mode = "idle"; me.until = now + rnd(3000, 9000); lastT = now; lastProg = now; // a moment to look round after loading in
+      try { s.connect(); } catch { /* ignore */ }
+      for (const f of team.values()) if (f.lead === k && f.off && f.logOn) setTimeout(f.logOn, rnd(5000, 90000)); // the party joins again
+    }
+    me.logOn = logOn;
     function tick() {
-      if (gone) return;
+      if (gone || me.off) return;
       const now = Date.now(), dt = Math.min(0.5, (now - lastT) / 1000); lastT = now;
       let moving = false;
+      { const L = me.lead >= 0 ? team.get(me.lead) : null;
+        if (L && L.off && me.mode !== "town" && me.mode !== "scroll") return logOff(-1); // the leader went: so does the party
+        if (!L && !me.bye && now > me.sessEnd && me.mode !== "town" && me.mode !== "scroll" && me.mode !== "hunt") {
+          me.bye = now + rnd(1500, 4000); me.mode = "idle"; me.until = now + 1e9; // done for now: a wave to anyone near, then off
+          if (Math.random() < 0.4) me.em = { k: pick(["hi", "zzz", "heart"]), i: ++me.ei, t: now };
+        }
+        if (me.bye && now > me.bye) return logOff(rnd(4, 15) * 60000); }
       if (me.mode === "scroll" && now > me.until) { // a Hearth Scroll: gone from the field, standing in Hearthvale
         zone = "town"; G = TG; me.townAt = now; me.wb = null; me.mobs = null; me.humans.clear(); me.tgt = -1; path = null;
         me.x = TOWN.arrive[0] + rnd(-20, 20); me.y = TOWN.arrive[1] + rnd(-20, 20);
@@ -270,6 +314,11 @@ function startWorldBots(port) {
           else if (st.to === "town") { zone = "town"; G = TG; me.x = CAP.townBack[0] + rnd(-10, 10); me.y = CAP.townBack[1] + rnd(-20, 20); }
           if (st.to && !G.canStand(me.x, me.y, 10)) { const a = st.to === "town" ? CAP.townBack : CAP.arrive; me.x = a[0]; me.y = a[1]; }
           if (st.back) { // Tobin's fare: back to the field, bag empty, fully healed
+            // outgrown this field (on its own, not in a party): Tobin takes it to one that fits its level now
+            if (me.lead < 0 && !Object.values(LEADS).includes(k) && me.lv > hi) {
+              const nx = FIELDS.find((f) => f[1] <= me.lv && me.lv <= f[2] && f[2] > hi && f[0] !== home && TOWN.fields[f[0]] && groundOf(f[0]));
+              if (nx) { home = nx[0]; HG = groundOf(home); lo = nx[1]; hi = nx[2]; }
+            }
             zone = home; G = HG; me.bag = 0; me.cap = rnd(55, 90); me.hp = 100; me.mobs = null; me.humans.clear();
             me.x = (TOWN.fields[home] || [me.x])[0] + rnd(-20, 20); me.y = (TOWN.fields[home] || [0, me.y])[1] + rnd(-20, 20);
             if (!G.canStand(me.x, me.y, 10)) ({ x: me.x, y: me.y } = spot());
@@ -329,7 +378,12 @@ function startWorldBots(port) {
       for (const [id, h] of me.humans) {
         if (now - h.t > 5000 || Math.hypot(h.x - me.x, h.y - me.y) > 160 || (me.greet.get(id) || 0) > now) continue;
         me.greet.set(id, now + 300000);
-        if (Math.random() < (me.auto ? 0.15 : 0.5)) setTimeout(() => { me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
+        if (Math.random() < (me.auto ? 0.15 : 0.5)) setTimeout(() => { if (me.off || gone) return; faceTo(h.x, h.y); me.em = { k: pick(["smile", "heart", "note", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(600, 2000));
+      }
+      // standing about (resting, waiting, at a counter): turn to watch a real player walk past, or glance the other way now and then
+      if (!moving && me.mode !== "afk" && me.mode !== "hunt" && Math.random() < 0.05) {
+        let w = null; for (const h of me.humans.values()) if (now - h.t < 3000 && h.mv && Math.hypot(h.x - me.x, h.y - me.y) < 150) { w = h; break; }
+        if (w) faceTo(w.x, w.y); else if (Math.random() < 0.5) me.face = -me.face;
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
       if (Math.random() < 0.0004 && me.lv < hi + 4) { // a level up (the game shows the pillar of light); players often cheer
@@ -347,7 +401,7 @@ function startWorldBots(port) {
         id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
-    return { stop: () => { gone = true; clearTimeout(timer); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
+    return { stop: () => { gone = true; clearTimeout(timer); clearTimeout(offT); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
   }
   return { stop };
 }
