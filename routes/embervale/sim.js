@@ -229,7 +229,7 @@ class ZoneSim {
 
   kill(m) {
     m.dead = true; m.hp = 0; m.slamAt = 0;
-    m.respawnAt = this.now + (m.d.respawn || rnd(9, 15));
+    m.respawnAt = this.now + (m.d.respawn || rnd(20, 30)); // game v2.3.379: 20-30 s (was 9-15 s)
     // world boss: whoever dealt the most damage is the MVP and gets an extra prize
     let mvp = null, best = 0;
     if (m.world) for (const [id, d] of m.dmg) if (d > best) { best = d; mvp = id; }
