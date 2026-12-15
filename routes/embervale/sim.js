@@ -181,6 +181,23 @@ class ZoneSim {
     return m;
   }
 
+  summon(m, n) {
+    const pool = this.mobs.slice(0, this.base).filter((o) => o !== m && o.d && !o.d.boss && !o.d.world && !o.lead && !o.world);
+    const dead = pool.filter((o) => o.dead), idle = pool.filter((o) => !o.dead && o.state !== "chase").sort((a, b) => dist(a, m) - dist(b, m));
+    const out = [];
+    for (const o of [...dead, ...idle]) {
+      if (out.length >= n) break;
+      if (o.dead) this.spawn(o.type, o);
+      for (let k = 0; k < 12; k++) {
+        const a = rnd(0, 6.28), r = (m.d.size || 20) + rnd(40, 90), x = m.x + Math.cos(a) * r, y = m.y + Math.sin(a) * r;
+        if (this.canStand(x, y, Math.min((o.d.size || 12) * 0.6, 11))) { o.x = o.sx = x; o.y = o.sy = y; break; }
+      }
+      o.state = "chase"; o.path = null; out.push(o.idx);
+    }
+    if (out.length) this.event("u", m, { n: out.length });
+    return out;
+  }
+
   event(k, m, extra) {
     this.evs.push({ i: ++this.evId, k, m: m.idx, ...extra });
     if (this.evs.length > MAX_EVENTS) this.evs.splice(0, this.evs.length - MAX_EVENTS);
@@ -285,6 +302,12 @@ class ZoneSim {
       m.calls++;
       for (const o of this.mobs) if (o.lead === m.type && o.dead) { this.spawn(o.type, o); o.state = "chase"; }
       this.event("c", m);
+    }
+    // (game v2.3.433) a region boss summons monsters of its region when it enrages and again at 30% HP: fallen ones rise
+    // beside it, then the nearest that are not fighting rush to it (2 below Lv 30, 3 below Lv 60, 4 from Lv 60)
+    if (d.boss && !m.world && d.enrage) {
+      if (m.sum && m.hp >= d.hp * 0.99) m.sum = 0;
+      if ((m.sum || 0) < 2 && m.hp < d.hp * (m.sum ? 0.3 : d.enrage)) { m.sum = (m.sum || 0) + 1; this.summon(m, d.lv < 30 ? 2 : d.lv < 60 ? 3 : 4); }
     }
     // (game v2.3.303) mid-move: it lands (or reappears) on time and does nothing else meanwhile
     if (m.mv) { if (this.now >= m.mv.at) { m.x = m.mv.x; m.y = m.mv.y; m.mv = null; m.path = null; } else { m.moving = false; return; } }
