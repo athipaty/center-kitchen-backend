@@ -1,5 +1,6 @@
 ﻿const express = require("express");
 const multer = require("multer");
+const sharp = require("sharp");
 const Recipe = require("../../models/recipe/Recipe");
 const { uploadToB2 } = require("../../utils/b2Utils");
 
@@ -58,7 +59,15 @@ router.post("/upload-image", (req, res) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     try {
-      const url = await uploadToB2(req.file.buffer, `recipe-images/${Date.now()}-${req.file.originalname}`, req.file.mimetype);
+      // Shrink phone photos (often 3-5 MB) to a web-sized WebP (~100-200 KB)
+      // so they load fast. .rotate() applies EXIF orientation before it's stripped.
+      const optimized = await sharp(req.file.buffer)
+        .rotate()
+        .resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 78 })
+        .toBuffer();
+      const baseName = req.file.originalname.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "-");
+      const url = await uploadToB2(optimized, `recipe-images/${Date.now()}-${baseName}.webp`, "image/webp");
       res.json({ url });
     } catch (e) {
       res.status(500).json({ error: e.message });
