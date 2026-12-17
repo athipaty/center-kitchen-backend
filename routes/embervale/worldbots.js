@@ -71,7 +71,8 @@ function startWorldBots(port) {
     const name = NAMES[k % NAMES.length];
     const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), capP: rnd(0.25, 0.6), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(), sc: [], sci: 0,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
-      ar: "tunic", h: pick(HATS), face: 1, humans: new Map(), pg: Math.floor(rnd(30, 80)) };
+      ar: "tunic", h: "sigilcrown", face: 1, // (game v2.3.486, owner request) every helper wears the launch-gift Sigilheart Crown
+      humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
     // play sessions, as people play: on for 40–140 minutes, then away for a few (party members come and go with their leader)
     me.replyT = new Map(); me.off = false; me.bye = 0; me.sessEnd = Date.now() + rnd(10, 140) * 60000;
