@@ -132,9 +132,34 @@ const WB_EVERY = num(process.env.EMBER_WB_EVERY_MS, 30 * 60_000); // after a bos
 const WB_LIFE = num(process.env.EMBER_WB_LIFE_MS, 20 * 60_000);   // how long one stays before it leaves
 const bosses = new Map(); // channel key -> { next, active: { b, z, until, key } | null, last }
 
+/* (game v2.3.424, user report: "the boss comes back after 3 seconds") a region nobody is in is dropped after a minute and
+   made again, all its monsters alive, when someone comes back (and a channel change or a reconnect lands in a fresh
+   one too), so a boss killed a moment before was standing there again. A boss's (and mini-boss's) death is now kept
+   here by region and monster slot in real time, and a region made again starts with that boss still down until its
+   own respawn time has passed. */
+const bossDown = new Map(); // region key -> Map(monster slot -> Date.now() when it comes back)
 function ensureSim(key, zone) {
   let s = sims.get(key);
-  if (!s && hasSim(zone)) { s = { sim: new ZoneSim(zone), zone, idle: 0 }; s.sim.partyOf = getParty; sims.set(key, s); }
+  if (!s && hasSim(zone)) {
+    s = { sim: new ZoneSim(zone), zone, idle: 0 }; s.sim.partyOf = getParty; sims.set(key, s);
+    const sim = s.sim, downs = bossDown.get(key), nowMs = Date.now();
+    if (downs) for (const [idx, back] of downs) {
+      const m = sim.mobs[idx];
+      if (back <= nowMs || !m || !m.d || !m.d.boss) { downs.delete(idx); continue; }
+      m.dead = true; m.hp = 0; m.slamAt = 0; m.respawnAt = sim.now + (back - nowMs) / 1000;
+    }
+    const kill0 = sim.kill.bind(sim);
+    sim.kill = (m) => {
+      const r = kill0(m);
+      try {
+        if (m && m.d && m.d.boss && !m.world && Number.isInteger(m.idx) && m.idx < sim.base) {
+          if (!bossDown.has(key)) bossDown.set(key, new Map());
+          bossDown.get(key).set(m.idx, Date.now() + Math.max(0, m.respawnAt - sim.now) * 1000);
+        }
+      } catch { /* ignore */ }
+      return r;
+    };
+  }
   return s;
 }
 
@@ -442,4 +467,4 @@ function attachEmbervale(io) {
   });
 }
 
-module.exports = { attachEmbervale, onlineCount, _bosses: bosses, _sims: sims };
+module.exports = { attachEmbervale, onlineCount, _bosses: bosses, _sims: sims, _ensureSim: ensureSim };
