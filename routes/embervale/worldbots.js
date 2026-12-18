@@ -27,6 +27,15 @@ const UPGRADE = { sword: "bastion", wand: "rod", bow: "longbow", mace: "solmace"
 const SKILL = { warden: "cleave", arcanist: "emberbolt", ranger: "twinshot", cleric: "smite" };
 // a buff (or a burst round them) as a fight starts, now and then
 const OPENER = { warden: "ironwill", arcanist: "frostnova", ranger: "hawkeye", cleric: "blessing" };
+// the wardrobe (game js/wardrobe.js WARD_DYES, wardCode "dye|cape|hat|aura"): many players dye their clothes, the
+// keener ones add a cape, the high levels an aura; the gold-leaf colours only on heroes rich enough for them
+const DYES = ["crimson", "ember", "gold", "moss", "jade", "teal", "sky", "royal", "violet", "plum", "rose", "sand", "snow", "shadow"], DYES_RICH = ["gilded", "obsidian", "pearl"];
+function wardFor(lv) {
+  if (Math.random() < 0.4) return "";
+  const c = () => (lv >= 60 && Math.random() < 0.25 ? pick(DYES_RICH) : pick(DYES));
+  const dye = c(), cape = lv >= 15 && Math.random() < 0.55 ? (Math.random() < 0.5 ? dye : c()) : "", aura = lv >= 40 && Math.random() < 0.3 ? c() : "";
+  return `${dye}|${cape}||${aura}`;
+}
 const EMOTES = ["heart", "smile", "note", "thx", "star", "zzz"];
 // the game's refine odds (js/data.js REFINE_CHANCE at Brannoc up to +7; js/royal.js ROYAL_REFINE at Garrow in the capital)
 const REFINE_CHANCE = [0, 1, 1, 1, 1, 0.9, 0.75, 0.55, 0.4, 0.25, 0.15], ROYAL_REFINE = [0, 1, 1, 1, 1, 0.95, 0.8, 0.6, 0.45, 0.3, 0.2];
@@ -71,9 +80,10 @@ function startWorldBots(port) {
     const name = NAMES[k % NAMES.length];
     const me = { lv: Math.floor(rnd(lo, hi)), x: 0, y: 0, tx: 0, ty: 0, mode: "rest", until: 0, mobs: null, tgt: -1, hx: [], hi: 0, em: null, ei: 0, hp: 100, keen: rnd(0.3, 0.7), capP: rnd(0.25, 0.6), roam: rnd(0.15, 0.35), bag: rnd(0, 30), cap: rnd(55, 90), todo: null, greet: new Map(), pals: new Map(), sc: [], sci: 0,
       look: [Math.floor(rnd(0, 16)), Math.floor(rnd(0, 16)), Math.floor(rnd(0, 12)), Math.floor(rnd(0, 10))],
-      ar: "tunic", h: "sigilcrown", face: 1, // (game v2.3.486, owner request) every helper wears the launch-gift Sigilheart Crown
+      wd: "", ar: "tunic", h: "sigilcrown", face: 1, // (game v2.3.486, owner request) every helper wears the launch-gift Sigilheart Crown
       humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
+    me.wd = wardFor(me.lv);
     // play sessions, as people play: on for 40–140 minutes, then away for a few (party members come and go with their leader)
     me.replyT = new Map(); me.off = false; me.bye = 0; me.sessEnd = Date.now() + rnd(10, 140) * 60000;
     me.wr = me.lv < 15 ? Math.floor(rnd(0, 3)) : me.lv < 40 ? Math.floor(rnd(2, 6)) : Math.floor(rnd(4, 8)); me.rf = null; me.rfi = 0; me.rfLeft = 0;
@@ -280,7 +290,7 @@ function startWorldBots(port) {
           const S = CAP.stops, keep = me.lv >= 40 || me.wr >= 7 ? [S.smith, S.awaken, S.fuse, S.smith, S.shop, S.alchemy] : [S.shop, S.dye, S.library, S.seer, S.alchemy, S.shop];
           const idle = [S.flowers, S.noble, S.bard, S.herald, S.board];
           const cap = [{ p: CAP.townGate, w: 300, to: "capital" }];
-          for (let i = rnd(1, 2.99) | 0; i > 0; i--) { const q = pick(keep); cap.push({ p: q, w: rnd(5000, 14000), em: Math.random() < 0.5 ? "thx" : null, ...(q === S.smith && me.wr < 10 ? { refine: 2 } : {}) }); }
+          for (let i = rnd(1, 2.99) | 0; i > 0; i--) { const q = pick(keep); cap.push({ p: q, w: rnd(5000, 14000), em: Math.random() < 0.5 ? "thx" : null, ...(q === S.smith && me.wr < 10 ? { refine: 2 } : {}), ...(q === S.dye ? { dye: 1 } : {}) }); }
           if (Math.random() < 0.6) cap.splice(1 + ((Math.random() * cap.length) | 0), 0, { p: pick(idle), w: rnd(5000, 18000), em: Math.random() < 0.5 ? pick(EMOTES) : null });
           cap.push({ p: CAP.gate, w: 300, to: "town" });
           me.todo.push(...cap);
@@ -298,6 +308,7 @@ function startWorldBots(port) {
               setTimeout(() => { me.em = { k: pick(["star", "gg", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1500, 3000));
               setTimeout(() => { me.sc.push({ i: ++me.sci, k: OPENER[cls] }); if (me.sc.length > 6) me.sc.shift(); }, rnd(4000, 6000));
             }
+            if (st.dye && Math.random() < 0.5) setTimeout(() => { if (me.off || gone) return; me.wd = wardFor(me.lv) || wardFor(me.lv); me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(4000, 8000)); // a new look from the dyer, and a little cheer
             if (st.refine) { me.rfLeft = 1 + Math.floor(rnd(0, 3)); me.rfT = now + rnd(1500, 3000); me.rfRoyal = st.refine === 2; me.stopT = now + Math.max(st.w, me.rfLeft * 5000 + 2500); }
           }
         } else if (me.rfLeft > 0 && now > me.rfT) { // one try at the anvil: the game shows the strikes, the sound and +N! or −1 to everyone near
@@ -398,7 +409,7 @@ function startWorldBots(port) {
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
-        st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
+        st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ...(me.wd ? { wd: me.wd } : {}), ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
