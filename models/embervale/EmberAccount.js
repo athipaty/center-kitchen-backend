@@ -41,6 +41,10 @@ const emberAccountSchema = new mongoose.Schema(
     // save checks (routes/embervale/savecheck.js): gold the server handed over (trades, player shops) since the last
     // save, so that save's gold jump is not counted against the player
     ckGold: { type: Number, default: 0 },
+    // which device has each character open (routes/embervale/index.js): { "<slot>": session id }. Opening a character
+    // elsewhere makes a new id, and saves from the old screen are refused, so a phone left in the background cannot
+    // save its old copy over what was done since on another device
+    live: { type: mongoose.Schema.Types.Mixed, default: undefined },
   },
   { timestamps: true, minimize: false }
 );

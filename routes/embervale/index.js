@@ -1,4 +1,5 @@
 const express = require("express");
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
@@ -114,10 +115,26 @@ router.get("/character", requireEmbervaleAuth, async (req, res) => {
   try {
     const acct = await EmberAccount.findById(req.ember.id, { [charField(n)]: 1, [savedField(n)]: 1, username: 1, storage: 1, storageRev: 1 }).lean();
     if (!acct) return res.status(401).json(NO_ACCOUNT);
+    // this screen is now the one playing this character: a new session id (see "live" in the account model)
+    const sid = crypto.randomBytes(9).toString("base64url");
+    await EmberAccount.updateOne({ _id: req.ember.id }, { $set: { [`live.${n}`]: sid } });
     res.json({ username: acct.username, slot: n, character: acct[charField(n)] ?? null, savedAt: acct[savedField(n)] ?? null,
-      storage: acct.storage ?? null, storageRev: acct.storageRev || 0 });
+      storage: acct.storage ?? null, storageRev: acct.storageRev || 0, sid, now: Date.now() });
   } catch {
     res.status(500).json({ error: "Could not load your character" });
+  }
+});
+
+// Is this screen still the one playing the character? (a phone coming back from the background asks before you play on)
+router.get("/character/live", requireEmbervaleAuth, async (req, res) => {
+  const n = slotOf(req);
+  if (n < 0) return res.status(400).json({ error: "No such character slot" });
+  try {
+    const acct = await EmberAccount.findById(req.ember.id, { live: 1 }).lean();
+    if (!acct) return res.status(401).json(NO_ACCOUNT);
+    res.json({ slot: n, sid: acct.live?.[n] ?? null });
+  } catch {
+    res.status(500).json({ error: "Could not check your character" });
   }
 });
 
@@ -131,6 +148,16 @@ router.put("/character", requireEmbervaleAuth, saveLimiter, async (req, res) => 
     const ok = save && typeof save === "object" && save.v === 1 && save.p && typeof save.p === "object" &&
       typeof save.p.name === "string" && save.p.name.length >= 1 && save.p.name.length <= 16;
     if (!ok) return res.status(400).json({ error: "Not a valid character save" });
+    // a save from a screen that is no longer playing this character (it was opened on another device or tab since):
+    // refused, so its old copy does not replace the newer one. Saves without an id (older games, moving guest
+    // characters into the account) are taken as before.
+    const sid = typeof req.body?.sid === "string" ? req.body.sid.slice(0, 40) : null;
+    if (sid) {
+      const cur = await EmberAccount.findById(req.ember.id, { live: 1 }).lean();
+      if (!cur) return res.status(401).json(NO_ACCOUNT);
+      const live = cur.live?.[n];
+      if (live && live !== sid) return res.status(409).json({ error: "This character was opened on another device, so this screen is out of date.", stale: true });
+    }
     const storage = req.body?.storage;
     if (storage !== undefined && (!Array.isArray(storage) || storage.length > STORAGE_MAX_ENTRIES || storage.some((e) => !e || typeof e !== "object")))
       return res.status(400).json({ error: "Not a valid storage" });
