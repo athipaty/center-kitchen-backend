@@ -42,6 +42,10 @@ const REFINE_CHANCE = [0, 1, 1, 1, 1, 0.9, 0.75, 0.55, 0.4, 0.25, 0.15], ROYAL_R
 // parties (owner request): a trio in the meadow (0 leads 1 and 2) and a pair in
 // the woods (4 leads 5); followers keep near their leader, fight what it fights and go to town when it does
 const LEADS = { 1: 0, 2: 0, 5: 4 };
+// (owner request, Dec 20) helpers level up for real: each monster a helper finishes gives it that monster's EXP (the game's own
+// numbers, botexp.json, dumped from the game's MOBS after its balance pass), and a level takes the game's expNeed(lv)
+let BOT_EXP = {}; try { BOT_EXP = require("./botexp.json"); } catch { BOT_EXP = {}; }
+const expNeed = (lv) => Math.floor(20 * Math.pow(lv, 1.9) + 20); // game js/data.js
 const BOT_IDS = new Set(); // socket ids of the bots' connections (the same id on both ends in socket.io v4)
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -84,6 +88,7 @@ function startWorldBots(port) {
       humans: new Map(), pg: Math.floor(rnd(30, 80)) };
     me.k = k; me.lead = LEADS[k] ?? -1; team.set(k, me);
     me.wd = wardFor(me.lv);
+    me.exp = Math.floor(rnd(0, 0.8) * expNeed(me.lv)); // part way through its level, as a player logging in would be
     // play sessions, as people play: on for 40–140 minutes, then away for a few (party members come and go with their leader)
     me.replyT = new Map(); me.off = false; me.bye = 0; me.sessEnd = Date.now() + rnd(10, 140) * 60000;
     me.wr = me.lv < 15 ? Math.floor(rnd(0, 3)) : me.lv < 40 ? Math.floor(rnd(2, 6)) : Math.floor(rnd(4, 8)); me.rf = null; me.rfi = 0; me.rfLeft = 0;
@@ -354,6 +359,7 @@ function startWorldBots(port) {
         const tm = mob(me.tgt);
         if (tm && (tm[3] & 1) && now - hitT < 4000) { // it fell to this bot: walk over and pick up the loot like a player would
           me.bag += rnd(4, 9); me.chain = Math.random() < me.keen;
+          { const md = G.mobs && G.mobs[me.tgt], gain = Math.round((md && (BOT_EXP[md.type] || (md.d && md.d.lv ? md.d.lv * 9 : 0))) * (md && md.elite ? 2 : 1)) || 0; me.exp = (me.exp || 0) + gain; me.kills = (me.kills || 0) + 1; }
           if (cls === "novice" && me.hp < 92 && Math.random() < 0.5) { me.sc.push({ i: ++me.sci, k: "firstaid" }); if (me.sc.length > 6) me.sc.shift(); me.hp = Math.min(100, me.hp + 12); } // a novice patches up with First Aid
           me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
@@ -398,9 +404,13 @@ function startWorldBots(port) {
         if (w) faceTo(w.x, w.y); else if (Math.random() < 0.5) me.face = -me.face;
       }
       // a level now and then, and HP that drifts (the server's monsters hit back, but a helper never goes down)
-      if (Math.random() < 0.0004 && me.lv < hi + 4) { // a level up (the game shows the pillar of light); players often cheer
-        me.lv++; if (cls === "novice" && me.lv >= 10) me.jobDue = true; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
+      // a level when its EXP bar fills from the monsters it has finished (the game shows the pillar of light); players often cheer
+      if (me.lv < 99 && me.exp >= expNeed(me.lv)) {
+        me.exp -= expNeed(me.lv); me.lv++; if (me.lv >= 99) me.exp = 0;
+        if (cls === "novice" && me.lv >= 10) me.jobDue = true; if (Math.random() < 0.6) setTimeout(() => { me.em = { k: pick(["star", "heart", "smile"]), i: ++me.ei, t: Date.now() }; }, rnd(1200, 3000));
+        console.log(`world bots: ${name} reached Lv ${me.lv} in ${zone} (${me.kills || 0} kills)`);
       }
+
       me.hp = Math.max(55, Math.min(100, me.hp + (me.mode === "hunt" ? -rnd(0, 1.2) : me.mode === "rest" ? 3 : 0.3)));
       // the connection quality dot: a real ping wanders a little and spikes now and then (players round it to 10 ms)
       if (Math.random() < 0.2) me.pgNow = Math.max(20, (me.pgNow || me.pg) * 0.8 + me.pg * 0.2 + rnd(-8, 8) + (Math.random() < 0.01 ? rnd(80, 250) : 0));
