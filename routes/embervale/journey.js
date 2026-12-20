@@ -123,9 +123,14 @@ async function report(days) {
 }
 
 function attachJourney(socket) {
-  socket.on("modJourney", async (msg, ack) => {
+  // "modJourney" for admins; "pubJourney" (owner request, game v2.3.568: the /tingtong chat command) the same
+  // read-only report for anyone: it holds no names or emails, only random ids. At most one request every 3 s.
+  let pubT = 0;
+  const handle = async (msg, ack, pub) => {
     try {
-      if (!isAdmin(socket) || typeof ack !== "function") return;
+      if (typeof ack !== "function") return;
+      if (!pub && !isAdmin(socket)) return;
+      if (pub) { const now = Date.now(); if (now - pubT < 3000) return ack({ err: "slow down" }); pubT = now; }
       if (msg && typeof msg.id === "string" && /^[a-z0-9]{12,24}$/.test(msg.id)) {
         const r = await EmberJourney.findOne({ jid: msg.id }).lean();
         return ack(r ? { one: r } : { err: "not found" });
@@ -133,7 +138,9 @@ function attachJourney(socket) {
       const days = [1, 3, 7, 14, 30].includes(Number(msg && msg.days)) ? Number(msg.days) : 7;
       ack(await report(days));
     } catch { try { ack({ err: "failed" }); } catch { /* */ } }
-  });
+  };
+  socket.on("modJourney", (msg, ack) => handle(msg, ack, false));
+  socket.on("pubJourney", (msg, ack) => handle(msg, ack, true));
 }
 
 module.exports = { journeyRouter: router, attachJourney, report };
