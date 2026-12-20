@@ -8,6 +8,7 @@ const { signEmbervaleToken, requireEmbervaleAuth } = require("../../utils/emberv
 const { onlineCount } = require("./socket");
 const { reviewSave, mode: saveCheckMode } = require("./savecheck");
 const { errorsRouter } = require("./errors");
+const { journeyRouter } = require("./journey");
 const { leaderboardRouter } = require("./leaderboard");
 const { feedbackRouter } = require("./feedback");
 const { newsRouter } = require("./news");
@@ -225,6 +226,8 @@ router.post("/account/delete", authLimiter, async (req, res) => {
 
 // Error reports from players' games, and admin backups (routes/embervale/errors.js)
 router.use(errorsRouter);
+// New players' first days: what they did and where they stopped (routes/embervale/journey.js)
+router.use(journeyRouter);
 
 // Leaderboards: top 50 in four lists and last season's Hall of Fame (routes/embervale/leaderboard.js)
 router.use(leaderboardRouter);

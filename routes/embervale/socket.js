@@ -16,6 +16,7 @@ const { attachMod, loadModeration, filterPresenceChat } = require("./mod");
 const { attachArena } = require("./arena");
 const { startGuildWar, attachGuildWar, attachGuildWarAdmin } = require("./guildwar");
 const { attachErrors } = require("./errors");
+const { attachJourney } = require("./journey");
 const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
 const { attachVoice } = require("./voice");
@@ -321,6 +322,7 @@ function attachEmbervale(io) {
     attachVoice(socket, ns);  // party voice chat: passes the connection setup between party members
     attachPvp(socket, ns);    // player fights: the server checks every hit on another player
     attachErrors(socket);     // admin window: players' script errors
+    attachJourney(socket);    // admin window: new players' first days
     const peerInfo = (pres) => ({ peer: socket.id, presence: pres === undefined ? socket.data.presence || null : pres, guest: !socket.data.username, guild: socket.data.guild ? { n: socket.data.guild.name, e: socket.data.guild.emblem } : null });
     // slim copies for the rest of the channel: at once when what they show changes, else at most once a second
     let farAt = 0, farTimer = null, farLast = "";
