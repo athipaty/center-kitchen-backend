@@ -11,6 +11,14 @@ const MAX_SHOP = 12;       // listings per shop
 const MAX_GOLD = 1e9;
 
 const { slotIn, heroHolds, heroTake, heroGive } = require("./herobag");
+// take from a saved hero, looking again a few times while a save that was just sent arrives
+async function takeSoon(username, n, items, gold) {
+  for (let i = 0; i < 5; i++) {
+    if (await heroTake(username, n, items, gold)) return true;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return false;
+}
 const trades = new Map();  // socket id -> trade (both members point at the same object)
 const shops = new Map();   // socket id -> { title, items: Map<k, { k, e, n, price }> }
 
@@ -111,8 +119,10 @@ function attachTrade(socket, ns) {
     if (!ua || !ub || (ua === ub && na === nb)) return closeTrade(t, "This trade cannot go ahead.");
     const notHeld = (sid) => `${t.name[sid]}'s offer is not in their saved hero yet, so the trade was cancelled. Try again in a moment.`;
     try {
-      if (!(await heroTake(ua, na, A.items, A.gold))) return closeTrade(t, notHeld(t.a));
-      if (!(await heroTake(ub, nb, B.items, B.gold))) { await heroGive(ua, na, A.items, A.gold); return closeTrade(t, notHeld(t.b)); }
+      // (game v2.3.638) the save each game sent just before may still be on its way on a slow server: look again for a
+      // few seconds before calling the trade off
+      if (!(await takeSoon(ua, na, A.items, A.gold))) return closeTrade(t, notHeld(t.a));
+      if (!(await takeSoon(ub, nb, B.items, B.gold))) { await heroGive(ua, na, A.items, A.gold); return closeTrade(t, notHeld(t.b)); }
       await heroGive(ua, na, B.items, B.gold);
       await heroGive(ub, nb, A.items, A.gold);
     } catch { return closeTrade(t, "The server could not finish the trade. Try again."); }

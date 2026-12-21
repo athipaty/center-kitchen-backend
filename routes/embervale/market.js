@@ -117,7 +117,12 @@ function attachMarket(socket, ns) {
     if (!user()) return fail("Buying on the market needs an account. Log in from the title screen.");
     if (slot < 0) return fail("Please reload the game to use the Market Board.");
     // pay first, from the saved gold (only if there is enough), then take the listing; no listing: the gold goes back
-    const paid = await EmberAccount.updateOne({ username: user(), [goldOf(slot)]: { $gte: price } }, { $inc: { [goldOf(slot)]: -price } });
+    // (game v2.3.638) the save the game sent just before may still be on its way: look again for a few seconds
+    let paid = { matchedCount: 0 };
+    for (let i = 0; i < 5 && !paid.matchedCount; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1500));
+      paid = await EmberAccount.updateOne({ username: user(), [goldOf(slot)]: { $gte: price } }, { $inc: { [goldOf(slot)]: -price } });
+    }
     if (!paid.matchedCount) return fail("Not enough gold in your saved hero. Wait a moment and try again.");
     const l = await EmberListing.findOneAndDelete({ _id: k, price, seller: { $ne: user() } }).lean();
     if (!l) { await EmberAccount.updateOne({ username: user() }, { $inc: { [goldOf(slot)]: price } }); await board(); return fail("That item was just sold or its price changed."); }
