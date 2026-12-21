@@ -101,8 +101,21 @@ function startWorldBots(port) {
     // a mount, as many players own one by then (game js/mount.js): Meadow Hopper from Lv 10, Grey Lupe from Lv 25
     me.mount = me.lv >= 25 && Math.random() < 0.6 ? "greylupe" : me.lv >= 10 && Math.random() < 0.6 ? "hopper" : null;
     if (me.lead >= 0 && team.get(me.lead).mount && me.lv >= 10) me.mount = team.get(me.lead).mount; // keeps up with a riding leader
+    // (game v2.3.576) a companion pet, as many players keep one: tamed in the fields it has hunted, a pet's name of its own
+    // (or none), a pet level from fighting together; it shows a sleepy face while the hero rests or is away, and now and
+    // then, standing about, the hero has it do a trick (Sit, Spin, Jump) as players do to show it off
+    if (me.lv >= 5 && Math.random() < 0.45) {
+      const kinds = ["sproutling", "hopper", "mossbug"].concat(me.lv >= 12 ? ["thornling", "greylupe", "mushcap"] : [], me.lv >= 22 ? ["cavebat", "scarab", "frostwisp"] : []);
+      me.pet = { k: pick(kinds), n: Math.random() < 0.6 ? pick(["Mochi", "Pip", "Biscuit", "Nugget", "Bean", "Pudding", "Sprout", "Momo", "Tofu", "Kiko", "Bun", "Pebble", "Noodle", "Taro"]) : "",
+        lv: Math.max(1, Math.min(10, 1 + Math.floor(me.lv / 6) + Math.round(rnd(-1, 1)))), ts: 0, tr: null, trT: 0 };
+    }
     const MOUNT_SPEED = { hopper: 0.3, greylupe: 0.5 };
     const speed = () => 150 * (me.riding ? 1 + MOUNT_SPEED[me.riding] : 1);
+    const petNow = (now, moving) => { const p = me.pet; if (!p || me.off) return null;
+      if (!moving && me.mode === "idle" && now > p.trT && Math.random() < 0.04) { p.tr = pick(["sit", "spin", "jump"]); p.ts++; p.trT = now + rnd(40000, 120000); } // a trick now and then
+      if (now > (p.moodT || 0)) { p.moodT = now + rnd(45000, 120000); p.glad = Math.random() < 0.35; } // a delighted spell now and then
+      const md = me.mode === "rest" || me.mode === "afk" ? "sleepy" : p.glad ? "happy" : "";
+      return { pt: { k: p.k, n: p.n, lv: p.lv, ...(md ? { md } : {}), ...(p.ts ? { tr: p.tr, ts: p.ts } : {}) } }; };
     const spot = () => { const t = pick(HG.Z.spawnTiles); const T = 32; return { x: (t % HG.Z.w + 0.5) * T, y: (Math.floor(t / HG.Z.w) + 0.5) * T }; };
     ({ x: me.x, y: me.y } = spot());
     const s = io(url, { transports: ["websocket"], reconnection: true, reconnectionDelay: 5000 });
@@ -420,7 +433,7 @@ function startWorldBots(port) {
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
         lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ...(me.wd ? { wd: me.wd } : {}), ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
-        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ts: now });
+        id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ...(petNow(now, moving) || {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);
     }
     return { stop: () => { gone = true; clearTimeout(timer); clearTimeout(offT); BOT_IDS.delete(s.id); try { s.disconnect(); } catch { /* ignore */ } } };
