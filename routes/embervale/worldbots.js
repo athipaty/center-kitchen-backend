@@ -374,6 +374,8 @@ function startWorldBots(port) {
           me.bag += rnd(4, 9); me.chain = Math.random() < me.keen;
           { const md = G.mobs && G.mobs[me.tgt], gain = Math.round((md && (BOT_EXP[md.type] || (md.d && md.d.lv ? md.d.lv * 9 : 0))) * (md && md.elite ? 2 : 1)) || 0; me.exp = (me.exp || 0) + gain; me.kills = (me.kills || 0) + 1; }
           if (cls === "novice" && me.hp < 92 && Math.random() < 0.5) { me.sc.push({ i: ++me.sci, k: "firstaid" }); if (me.sc.length > 6) me.sc.shift(); me.hp = Math.min(100, me.hp + 12); } // a novice patches up with First Aid
+          // a boss (or the world boss) down: players cheer the fight, a "gg" or a "wow" a moment after it falls
+          if ((isBoss(me.tgt) || (me.wb && me.tgt === me.wb.i)) && Math.random() < 0.75) setTimeout(() => { if (me.off || gone) return; me.em = { k: pick(["gg", "gg", "wow", "star"]), i: ++me.ei, t: Date.now() }; }, rnd(900, 2600));
           me.mode = "loot"; me.tx = tm[0] + rnd(-12, 12); me.ty = tm[1] + rnd(-12, 12); me.until = now + rnd(2500, 4000); me.tgt = -1;
         } else if (!okMob(me.tgt)) me.until = 0;
         else {
