@@ -165,4 +165,4 @@ function attachMarket(socket, ns) {
   });
 }
 
-module.exports = { attachMarket, _holds: holds };
+module.exports = { attachMarket, takeFromBag, putInBag, goldOf, charField, slotIn, _holds: holds };

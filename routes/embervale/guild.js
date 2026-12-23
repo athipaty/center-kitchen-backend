@@ -4,6 +4,32 @@
 // only fails that socket.
 const EmberGuild = require("../../models/embervale/EmberGuild");
 const { chatAllowed } = require("./mod");
+const EmberAccount = require("../../models/embervale/EmberAccount");
+const { takeFromBag, putInBag, goldOf, charField, slotIn } = require("./market");
+
+// (game v2.3.674, owner request) founding a guild: level 40 (or reborn), 500,000 gold and a Guild Seal, all checked on
+// and taken from the hero saved here. The same numbers are in the game: js/guild.js and js/guildfound.js.
+const FOUND = { lv: 40, gold: 500000, seal: { id: "guildseal", n: 1 }, waitMs: 1200, tries: 4 };
+// takes the price; null when paid, else why not. The game saves just before it asks, so look again for a few seconds.
+async function payFounding(username, slot) {
+  const f = charField(slot), g = goldOf(slot);
+  let why = "Founding a guild needs level 40.";
+  for (let i = 0; i < FOUND.tries; i++) {
+    if (i) await new Promise((r) => setTimeout(r, FOUND.waitMs));
+    const p = (await EmberAccount.findOne({ username }, { [f + ".p.lv"]: 1, [f + ".p.reborn"]: 1 }).lean())?.[f]?.p;
+    if (!p || !(p.lv >= FOUND.lv || p.reborn)) { why = "Founding a guild needs level 40."; continue; }
+    const paid = await EmberAccount.updateOne({ username, [g]: { $gte: FOUND.gold } }, { $inc: { [g]: -FOUND.gold } });
+    if (!paid.matchedCount) { why = "Not enough gold in your saved hero. Wait a moment and try again."; continue; }
+    if (await takeFromBag(username, slot, FOUND.seal)) return null;
+    await EmberAccount.updateOne({ username }, { $inc: { [g]: FOUND.gold } });
+    why = "You need a Guild Seal in your bag. Bosses drop it.";
+  }
+  return why;
+}
+async function refundFounding(username, slot) {
+  await EmberAccount.updateOne({ username }, { $inc: { [goldOf(slot)]: FOUND.gold } });
+  await putInBag(username, slot, { ...FOUND.seal });
+}
 
 const MAX_MEMBERS = 30;
 const MSGS_PER_SEC = 4;
@@ -52,6 +78,7 @@ async function broadcast(ns, gid, g) {
   }
 }
 
+const founding = new Set(); // usernames whose founding is being worked out
 function attachGuild(socket, ns) {
   let tokens = MSGS_PER_SEC, last = Date.now();
   const allow = () => {
@@ -90,10 +117,21 @@ function attachGuild(socket, ns) {
     if (!NAME_RE.test(name)) return error("Guild names are 3-20 letters, numbers, spaces, ' or -.");
     if (socket.data.guild || (await EmberGuild.exists({ "members.u": user() }))) return error("Leave your guild first.");
     if (await EmberGuild.exists({ key: name.toLowerCase() })) return error("That guild name is taken.");
-    let g;
+    const slot = slotIn(msg.slot);
+    if (slot < 0) return error("Please reload the game to found a guild.");
+    if (founding.has(user())) return; // one at a time
+    founding.add(user());
+    let g, paid = false;
     try {
+      const why = await payFounding(user(), slot);
+      if (why) return error(why);
+      paid = true;
+      if (await EmberGuild.exists({ "members.u": user() })) { await refundFounding(user(), slot); return error("Leave your guild first."); }
       g = await EmberGuild.create({ name, key: name.toLowerCase(), emblem: emblemOf(msg.emblem), members: [{ u: user(), c: nameOf(socket), rank: "leader" }] });
-    } catch (err) { return error(err?.code === 11000 ? "That guild name is taken." : "Could not create the guild."); }
+    } catch (err) {
+      if (paid) await refundFounding(user(), slot);
+      return error(err?.code === 11000 ? "That guild name is taken." : "Could not create the guild.");
+    } finally { founding.delete(user()); }
     socket.data.guild = { id: String(g._id), name: g.name, emblem: emblemOf(g.emblem) };
     socket.emit("guildCreated", { name: g.name });
     await broadcast(ns, String(g._id), g.toObject());
