@@ -154,7 +154,7 @@ function attachTrade(socket, ns) {
     const all = [...items.values()].map((it) => (it.stack ? { ...it.e, n: it.n } : it.e));
     if (!(await heroHolds(acctOf(socket), slot, all))) return error(socket, "Those items are not in your saved hero yet. Try again in a moment.");
     if (busy(socket)) return;
-    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items, slot, user: acctOf(socket) });
+    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items, slot, user: acctOf(socket), next: k });
     socket.emit("vendOpened", { keys: [...items.keys()] });
   });
   on("vendClose", () => { shops.delete(socket.id); socket.emit("vendClosed", { reason: "" }); });
@@ -190,6 +190,25 @@ function attachTrade(socket, ns) {
     shop.edited = (shop.edited || 0) + 1;
     socket.emit("vendEdited", { k, ok: true, n, price });
     if (!shop.items.size) { shops.delete(socket.id); socket.emit("vendClosed", { reason: "" }); }
+  });
+  // one more thing on sale while the shop stays open; the saved hero must have it besides everything already on sale
+  on("vendAdd", async (msg) => {
+    const shop = shops.get(socket.id), e = entry(msg.e), price = int(msg.price, MAX_GOLD);
+    const fail = (text) => { error(socket, text); socket.emit("vendAdded", { ok: false }); };
+    if (!shop) return fail("That shop is closed.");
+    if (!e || price < 1) return fail("Set a price of at least 1 gold.");
+    if (shop.adding) return fail("Try again in a moment.");
+    if (shop.items.size >= MAX_SHOP) return fail(`A shop holds ${MAX_SHOP} things at most.`);
+    const stack = e.n !== undefined, n = e.n || 1;
+    shop.adding = true;
+    try {
+      const all = [...shop.items.values()].map((x) => (x.stack ? { ...x.e, n: x.n } : x.e));
+      if (!(await heroHolds(shop.user, shop.slot, [...all, e]))) return fail("Those items are not in your saved hero yet. Try again in a moment.");
+    } finally { shop.adding = false; }
+    if (shops.get(socket.id) !== shop) return socket.emit("vendAdded", { ok: false });
+    const k = ++shop.next, it = { ...e }; delete it.n;
+    shop.items.set(k, { k, e: it, n, price, stack });
+    socket.emit("vendAdded", { ok: true, k, n, price });
   });
   on("vendTitle", (msg) => { // a new name on the sign, while the shop stays open
     const shop = shops.get(socket.id), title = clean(msg.title, 30);
