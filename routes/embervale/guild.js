@@ -7,7 +7,7 @@ const { chatAllowed } = require("./mod");
 const EmberAccount = require("../../models/embervale/EmberAccount");
 const { takeFromBag, putInBag, goldOf, charField, slotIn } = require("./market");
 
-// (game v2.3.674, owner request) founding a guild: level 40 (or reborn), 500,000 gold and a Guild Seal, all checked on
+// (game v2.3.674, owner request) founding a guild: level 40 (or reborn), 500,000 gold and a Guild Stone (item id guildseal), all checked on
 // and taken from the hero saved here. The same numbers are in the game: js/guild.js and js/guildfound.js.
 const FOUND = { lv: 40, gold: 500000, seal: { id: "guildseal", n: 1 }, waitMs: 1200, tries: 4 };
 // takes the price; null when paid, else why not. The game saves just before it asks, so look again for a few seconds.
@@ -22,7 +22,7 @@ async function payFounding(username, slot) {
     if (!paid.matchedCount) { why = "Not enough gold in your saved hero. Wait a moment and try again."; continue; }
     if (await takeFromBag(username, slot, FOUND.seal)) return null;
     await EmberAccount.updateOne({ username }, { $inc: { [g]: FOUND.gold } });
-    why = "You need a Guild Seal in your bag. Bosses drop it.";
+    why = "You need a Guild Stone in your bag. Craft one at the Smithy.";
   }
   return why;
 }
