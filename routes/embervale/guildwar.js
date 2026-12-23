@@ -13,6 +13,7 @@ const TEST_FIRST = num(process.env.EMBER_GW_FIRST_MS, 0);
 const LEN_MS = num(process.env.EMBER_GW_LEN_MS, 15 * 60_000);
 const EVERY_MS = num(process.env.EMBER_GW_EVERY_MS, 24 * 3600_000);
 const CAPTURE_S = num(process.env.EMBER_GW_CAPTURE_S, 20);
+const FRESH_FROM = Date.UTC(2026, 11, 23, 11, 0); // keeps won before the tower came (game v2.3.672) are cleared once
 const START_HOUR_TH = 20; // 20:00 in Thailand (UTC+7)
 // the ring around the crystal (world pixels; matches the game's Emberkeep map)
 const KEEP = { zone: "keep", x: 22.5 * 32, y: 17.5 * 32, r: 4 * 32 };
@@ -40,7 +41,9 @@ const ended = new Map();  // room -> when its last war ended (so a war ended ear
 
 async function ownerOf(room) {
   if (!owners.has(room)) {
-    const k = await EmberKeep.findOne({ room }).lean();
+    let k = await EmberKeep.findOne({ room }).lean();
+    // (owner request) the guild war starts afresh with the tower: whoever won the keep before it holds it no longer
+    if (k && k.guildId && !(k.since && k.since.getTime() >= FRESH_FROM)) { await EmberKeep.updateOne({ room, guildId: k.guildId }, { guildId: null }); k = null; }
     owners.set(room, k && k.guildId ? { guildId: k.guildId, name: k.name, emblem: k.emblem } : null);
   }
   return owners.get(room);
