@@ -61,6 +61,23 @@ const WADE_SLOW = 0.55;
 const DAY_MS = 24 * 60 * 1000;
 const isNight = (t) => { const h = ((t || Date.now()) % DAY_MS) / DAY_MS * 24; return h >= 20 || h < 5; };
 
+// (game v2.3.667) only the weakest monster appears round the spot where new heroes start: new players died in their first
+// seconds to Hoppers and Mossbugs standing there. The game has the same rule for offline play (js/combat.js EASY_START).
+const EASY_START = { meadow: { x: 144, y: 400, r: 620, mob: "sproutling", near: 0.6 } };
+for (const [id, E] of Object.entries(EASY_START)) {
+  const Z = ZONES[id];
+  if (!Z) continue;
+  const inR = (i) => Math.hypot((i % Z.w + 0.5) * TILE - E.x, (((i / Z.w) | 0) + 0.5) * TILE - E.y) < E.r;
+  E.in = Z.spawnTiles.filter(inR); E.out = Z.spawnTiles.filter((i) => !inR(i));
+}
+function spawnTile(zoneId, type) {
+  const E = EASY_START[zoneId], all = ZONES[zoneId].spawnTiles;
+  let l = all;
+  if (E && E.in) l = type !== E.mob ? E.out : Math.random() < E.near ? E.in : all;
+  if (!l.length) l = all;
+  return l[Math.floor(Math.random() * l.length)];
+}
+
 class ZoneSim {
   constructor(zoneId) {
     this.id = zoneId;
@@ -162,7 +179,7 @@ class ZoneSim {
 
   spawn(type, m) {
     const Z = this.Z, d = MOBS[type];
-    let i = Z.spawnTiles[Math.floor(Math.random() * Z.spawnTiles.length)];
+    let i = spawnTile(this.id, type);
     m = m || { type };
     // an escort appears beside its living leader
     const L = m.lead && this.mobs.find((o) => o.type === m.lead && !o.dead);
