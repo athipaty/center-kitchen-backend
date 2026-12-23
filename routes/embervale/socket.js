@@ -14,7 +14,7 @@ const { attachMarket } = require("./market");
 const { attachGuild } = require("./guild");
 const { attachMod, loadModeration, filterPresenceChat } = require("./mod");
 const { attachArena } = require("./arena");
-const { startGuildWar, attachGuildWar, attachGuildWarAdmin } = require("./guildwar");
+const { startGuildWar, attachGuildWar, attachGuildWarAdmin, warMonster } = require("./guildwar");
 const { attachErrors } = require("./errors");
 const { attachJourney } = require("./journey");
 const { attachPvp } = require("./pvp");
@@ -139,6 +139,7 @@ const bosses = new Map(); // channel key -> { next, active: { b, z, until, key }
    here by region and monster slot in real time, and a region made again starts with that boss still down until its
    own respawn time has passed. */
 const bossDown = new Map(); // region key -> Map(monster slot -> Date.now() when it comes back)
+let warNs = null; // the game's namespace, for the guild war's merit points
 function ensureSim(key, zone) {
   let s = sims.get(key);
   if (!s && hasSim(zone)) {
@@ -151,7 +152,8 @@ function ensureSim(key, zone) {
     }
     const kill0 = sim.kill.bind(sim);
     sim.kill = (m) => {
-      const r = kill0(m);
+      const dmg = m && m.dmg, r = kill0(m); // kill0 starts a new damage list
+      try { if (warNs) warMonster(warNs, key, zone, m, dmg); } catch { /* ignore */ }
       try {
         if (m && m.d && m.d.boss && !m.world && Number.isInteger(m.idx) && m.idx < sim.base) {
           if (!bossDown.has(key)) bossDown.set(key, new Map());
@@ -288,7 +290,7 @@ function attachEmbervale(io) {
   }, TICK_MS).unref();
   setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
-  startGuildWar(ns); // the evening guild war over Emberkeep
+  warNs = ns; startGuildWar(ns); // the evening guild war over Emberkeep
   startMonitor(io, ns); // server health for the admin window, and the full-house limit
 
   // Logging in is optional: guests can play too (their progress stays on their device).

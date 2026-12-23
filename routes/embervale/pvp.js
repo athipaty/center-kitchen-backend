@@ -9,6 +9,7 @@
 const { matchOf } = require("./arena");
 const { _gw } = require("./guildwar");
 const { brawlIn } = require("./brawl");
+const { noteHit } = require("./warstats");
 
 const REACH = 520;           // px: a little more than the games' own 450, as positions here are a moment old
 const HITS_PER_SEC = 14;     // per target: multi-hit skills land several hits at once; nobody honest sends more than this at one player
@@ -75,6 +76,7 @@ function attachPvp(socket, ns) {
     const d = clamp(Math.round(fin(msg.d)), 0, Math.round(cap));
     if (!(d > 0)) return refuse();
     socket.data.pvpStats.ok++;
+    if (kind === "gw") noteHit(socket, t);
     const out = { from: socket.id, k: msg.k, d, c: msg.c ? 1 : 0 };
     if (kind === "arena") out.m = String(msg.m || "").slice(0, 16);
     if (msg.t === "p" || msg.t === "g") out.t = msg.t; // physical or spell (game v2.2.1: Windveil and Stone Ward block only physical hits)

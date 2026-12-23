@@ -6,6 +6,7 @@
 // like duels; the score only depends on positions, which the server sees.
 const EmberKeep = require("../../models/embervale/EmberKeep");
 const { isAdmin } = require("./mod");
+const merit = require("./warstats");
 
 const num = (v, d) => (Number(v) > 0 ? Number(v) : d);
 // Test timings: EMBER_GW_FIRST_MS (first war this long after start), EMBER_GW_LEN_MS, EMBER_GW_EVERY_MS
@@ -13,6 +14,7 @@ const TEST_FIRST = num(process.env.EMBER_GW_FIRST_MS, 0);
 const LEN_MS = num(process.env.EMBER_GW_LEN_MS, 15 * 60_000);
 const EVERY_MS = num(process.env.EMBER_GW_EVERY_MS, 24 * 3600_000);
 const CAPTURE_S = num(process.env.EMBER_GW_CAPTURE_S, 20);
+const RUSH_MS = num(process.env.EMBER_GW_RUSH_MS, 3 * 60_000); // the last 3 minutes count double (a fifth of a shorter war)
 const FRESH_FROM = Date.UTC(2026, 11, 23, 11, 0); // keeps won before the tower came (game v2.3.672) are cleared once
 const START_HOUR_TH = 20; // 20:00 in Thailand (UTC+7)
 // the ring around the crystal (world pixels; matches the game's Emberkeep map)
@@ -60,7 +62,7 @@ function stateOf(w, now) {
     on: true, left: Math.max(0, Math.round((w.end - now) / 1000)),
     holder: h ? { id: w.holder, name: h.name, emblem: h.emblem } : null,
     capture: c ? { id: w.capture.id, name: c.name, pct: Math.min(100, Math.round((w.capture.s / CAPTURE_S) * 100)) } : null,
-    contested: !!w.contested, top,
+    contested: !!w.contested, rush: !!w.rush, top,
   };
 }
 
@@ -73,6 +75,7 @@ async function finishWar(ns, room, w) {
     owners.set(room, owner);
     await EmberKeep.updateOne({ room }, { guildId: owner.guildId, name: owner.name, emblem: owner.emblem, points: best[1].pts, since: new Date() }, { upsert: true });
   }
+  merit.finish(w, room, socketsIn(ns, room), owner, !!(best && best[1].pts > 0));
   const msg = { k: "end", owner, pts: best ? best[1].pts : 0, next: windowAt(Date.now() + 1000).start };
   for (const s of socketsIn(ns, room)) s.emit("gwAnnounce", msg);
 }
@@ -84,7 +87,7 @@ function tickRoom(ns, room, w, now) {
     const p = s.data.presence, g = s.data.guild;
     if (!p || !g || p.z !== KEEP.zone || p.d) continue;
     if (Math.hypot((Number(p.x) || 0) - KEEP.x, (Number(p.y) || 0) - KEEP.y) > KEEP.r) continue;
-    inRing.set(g.id, g);
+    inRing.set(g.id, g); merit.ring(w, s);
     if (!w.points.has(g.id)) w.points.set(g.id, { name: g.name, emblem: g.emblem, pts: 0 });
   }
   w.contested = inRing.size > 1;
@@ -103,9 +106,13 @@ function tickRoom(ns, room, w, now) {
     w.capture.s = Math.max(0, w.capture.s - 1); // an abandoned capture slowly fades
     if (!w.capture.s) w.capture = null;
   }
-  if (w.holder) w.points.get(w.holder).pts++;
+  if (!w.rush && w.end - now <= Math.min(RUSH_MS, (w.end - w.start) / 5)) {
+    w.rush = true;
+    for (const s of socketsIn(ns, room)) s.emit("gwAnnounce", { k: "rush", left: Math.max(0, Math.round((w.end - now) / 1000)) });
+  }
+  if (w.holder) w.points.get(w.holder).pts += w.rush ? 2 : 1;
   const st = stateOf(w, now);
-  for (const s of socketsIn(ns, room)) s.emit("gwState", st);
+  for (const s of socketsIn(ns, room)) s.emit("gwState", { ...st, me: merit.pointsOf(w, s) });
 }
 
 let ticking = false;
@@ -128,7 +135,7 @@ async function tick(ns) {
 
 async function openWar(ns, room, end) {
   const now = Date.now();
-  const w = { end, holder: null, capture: null, contested: false, points: new Map() };
+  const w = { id: `${room}-${now.toString(36)}`, start: now, end, rush: false, stats: new Map(), holder: null, capture: null, contested: false, points: new Map() };
   wars.set(room, w);
   // last war's owner starts holding the crystal
   const o = await ownerOf(room);
@@ -147,9 +154,20 @@ function attachGuildWar(socket, ns) {
     try {
       if (!socket.data.channel) return;
       const room = roomOf(socket), now = Date.now(), w = wars.get(room);
-      socket.emit("gwInfo", { owner: await ownerOf(room), next: windowAt(now).start, len: Math.round(LEN_MS / 1000), capture: CAPTURE_S, war: w ? stateOf(w, now) : null });
+      socket.emit("gwInfo", { owner: await ownerOf(room), next: windowAt(now).start, len: Math.round(LEN_MS / 1000), capture: CAPTURE_S, war: w ? { ...stateOf(w, now), me: merit.pointsOf(w, socket) } : null });
+      merit.give(socket, room); // a result from a war that ended while they were away
     } catch { /* ignore */ }
   });
+  const on = (ev, fn) => socket.on(ev, (msg) => { try { if (socket.data.channel) fn(roomOf(socket), msg && typeof msg === "object" ? msg : {}); } catch { /* ignore */ } });
+  on("gwKo", (room) => merit.knockout(wars.get(room), ns, socket));
+  on("gwHealed", (room, msg) => merit.healed(wars.get(room), ns, socket, msg));
+  on("gwGot", (room, msg) => merit.got(socket, room, String(msg.id || "")));
+}
+
+// socket.js: a monster died in region `key` ("room:channel|zone")
+function warMonster(ns, key, zone, m, dmg) {
+  const channel = String(key).split("|")[0], w = wars.get(channel.split(":")[0]);
+  if (w) merit.monsterDown(w, [...ns.sockets.values()].filter((s) => s.data.channel === channel), zone, m, dmg);
 }
 
 // admins can open a war now (for an event, or to test) or end the current one early
@@ -166,4 +184,4 @@ function attachGuildWarAdmin(socket, ns) {
   });
 }
 
-module.exports = { attachGuildWarAdmin, startGuildWar, attachGuildWar, KEEP, _gw: { wars, owners, windowAt } };
+module.exports = { attachGuildWarAdmin, startGuildWar, attachGuildWar, warMonster, KEEP, _gw: { wars, owners, windowAt } };
