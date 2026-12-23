@@ -34,7 +34,7 @@ function noteHit(a, t) { t.data.gwHit = { user: a.data.username, id: a.id, at: D
 // a player says they were knocked down: the last rival who hit them gets it, once a minute for the same two
 function knockout(w, ns, s) {
   const h = s.data.gwHit; s.data.gwHit = null;
-  if (!w || !h || Date.now() - h.at > 6000 || s.data.presence?.z !== "keep") return;
+  if (!w || !h || Date.now() - h.at > 6000 || !inKeep(s)) return;
   const a = ns.sockets.get(h.id);
   if (!a || a.data.username !== h.user || !a.data.guild || !s.data.guild || a.data.guild.id === s.data.guild.id) return;
   const x = line(w, a), v = s.data.username; if (!x || !v) return;

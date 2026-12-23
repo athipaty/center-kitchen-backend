@@ -7,7 +7,9 @@ const WORLD = require("./world.json");
 
 const TILE = WORLD.tile, PR = WORLD.pr, BLOCK = WORLD.block;
 const ZONES = {};
-for (const [id, z] of Object.entries(WORLD.zones)) ZONES[id] = { ...z, t: Buffer.from(z.t, "base64") };
+for (const [id, z] of Object.entries(WORLD.zones)) ZONES[id] = { ...z, t: Buffer.from(z.t, "base64"), tw: z.tw ? Buffer.from(z.tw, "base64") : null };
+const WAR_ZONES = {}; // (game v2.3.678) a tower floor during a guild war: the walls along the middle are down
+for (const [id, z] of Object.entries(ZONES)) if (z.tw) WAR_ZONES[id] = { ...z, t: z.tw };
 const MOBS = WORLD.mobs;
 // (game v2.3.82) elite monsters: about 1 in 30 spawns with a trait. The same table is in the game (js/elites.js);
 // the trait number travels in the monster's flags (bits 7-9) so every player sees the same elite.
@@ -111,6 +113,20 @@ class ZoneSim {
     return { t: m.type, i: m.idx, s: this.mobState(m) };
   }
 
+  // the guild war begins or ends: another map. When the walls come back, monsters standing in one step out of it
+  setWar(on) {
+    this.war = !!on; if (!WAR_ZONES[this.id]) return;
+    this.Z = on ? WAR_ZONES[this.id] : ZONES[this.id];
+    for (const m of this.mobs) {
+      if (!m || m.dead) continue; m.path = null; m.losT = 0; m.tx = m.ty = null;
+      const r = Math.min((m.d.size || 12) * 0.6, 11), free = (x, y) => this.canStand(x, y, r);
+      for (const [a, b] of [["x", "y"], ["sx", "sy"]]) for (let d = 0; d < 8 && !free(m[a], m[b]); d++) {
+        const cx = Math.floor(m[a] / TILE), cy = Math.floor(m[b] / TILE); let best = null, bd = 1e9;
+        for (let y = cy - d; y <= cy + d; y++) for (let x = cx - d; x <= cx + d; x++) { const px = (x + 0.5) * TILE, py = (y + 0.5) * TILE, q = Math.hypot(px - m[a], py - m[b]); if (q < bd && free(px, py)) { bd = q; best = [px, py]; } }
+        if (best) { m[a] = best[0]; m[b] = best[1]; }
+      }
+    }
+  }
   blocked(x, y) { const Z = this.Z; if (x < 0 || y < 0 || x >= Z.w || y >= Z.h) return true; const v = Z.t[y * Z.w + x]; return v === 3 && this.wade ? false : !!BLOCK[v]; }
   inWater(e) { const Z = this.Z, x = Math.floor(e.x / TILE), y = Math.floor(e.y / TILE); return this.wade && x >= 0 && y >= 0 && x < Z.w && y < Z.h && Z.t[y * Z.w + x] === 3; }
   canStand(x, y, r) {

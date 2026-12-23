@@ -14,7 +14,7 @@ const { attachMarket } = require("./market");
 const { attachGuild } = require("./guild");
 const { attachMod, loadModeration, filterPresenceChat } = require("./mod");
 const { attachArena } = require("./arena");
-const { startGuildWar, attachGuildWar, attachGuildWarAdmin, warMonster } = require("./guildwar");
+const { startGuildWar, attachGuildWar, attachGuildWarAdmin, warMonster, warOn } = require("./guildwar");
 const { attachErrors } = require("./errors");
 const { attachJourney } = require("./journey");
 const { attachPvp } = require("./pvp");
@@ -281,6 +281,7 @@ function attachEmbervale(io) {
           s.idle += TICK_MS; if (s.idle > 60_000) sims.delete(key); continue;
         }
         s.idle = 0;
+        if (warOn(key) !== !!s.sim.war) { s.sim.setWar(!s.sim.war); s.forceFull = true; }
         s.sim.tick(TICK_MS / 1000, players);
         sendMobs(ns, key, s);
       } catch (err) {
