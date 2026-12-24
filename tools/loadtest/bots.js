@@ -13,7 +13,9 @@ const [url = "http://127.0.0.1:4100", nArg = "100", firstArg = "0", rampArg = "2
 const N = Number(nArg), FIRST = Number(firstArg), RAMP = Number(rampArg);
 const FIELDS = ["meadow", "woods", "deep1", "dunes", "crypt", "frost", "fen", "heights", "farms", "coast", "caldera", "molten1", "bramble", "amber", "mist", "thornmere", "crags", "glen", "marsh", "orchard"];
 const CLS = ["swordsman", "mage", "archer", "acolyte", "thief", "merchant"];
-const pickZone = (i) => { const r = (i * 7919 % 100) / 100; if (r < 0.32) return "town"; if (r < 0.42) return "capital"; return FIELDS[Math.floor(Math.pow(Math.random(), 1.6) * FIELDS.length)]; };
+// CROWD=meadow: everyone in one area and fighting most of the time (a world boss, a guild war)
+const CROWD = process.env.CROWD || "";
+const pickZone = (i) => { if (CROWD) return CROWD; const r = (i * 7919 % 100) / 100; if (r < 0.32) return "town"; if (r < 0.42) return "capital"; return FIELDS[Math.floor(Math.pow(Math.random(), 1.6) * FIELDS.length)]; };
 const stats = { conn: 0, recv: 0, bytes: 0, delays: [], far: [], pings: [], drops: 0, errs: 0 };
 const pct = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
 
@@ -39,7 +41,7 @@ function bot(k) {
   setInterval(() => { const t = Date.now(); s.emit("pingc", t, (b) => { if (typeof b === "number") stats.pings.push(Date.now() - b); }); }, 2000 + Math.random() * 500);
   function tick() {
     const now = Date.now();
-    if (now > me.until) { const r = Math.random(); me.mode = r < 0.35 ? "idle" : r < 0.75 || me.zone === "town" || me.zone === "capital" ? "walk" : "fight"; me.until = now + 10000 + Math.random() * 20000; me.tgt = -1; }
+    if (now > me.until) { const r = Math.random(); me.mode = CROWD ? (r < 0.8 ? "fight" : "walk") : r < 0.35 ? "idle" : r < 0.75 || me.zone === "town" || me.zone === "capital" ? "walk" : "fight"; me.until = now + 10000 + Math.random() * 20000; me.tgt = -1; }
     if (me.mode === "walk") { me.x += (Math.random() - 0.5) * 40; me.y += (Math.random() - 0.5) * 40; }
     if (me.mode === "fight" && me.mobs) {
       if (me.tgt < 0 || !me.mobs[me.tgt] || me.mobs[me.tgt][3] & 1) { const live = me.mobs.map((m, i) => [m, i]).filter(([m]) => !(m[3] & 1)); me.tgt = live.length ? live[Math.floor(Math.random() * live.length)][1] : -1; }
