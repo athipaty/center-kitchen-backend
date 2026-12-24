@@ -82,3 +82,16 @@ Everyone got in up to about 1,600 players (was ~1,100). Most of the data now is 
 
 Messages are about half of the third run; about 1,600 players still get in. What is left is mostly the data itself
 (~25 MB/s at 1,000 players) and garbage collection.
+
+## Fifth run, 24 December 2026 (game server at 846f083)
+
+First 100 bots started before the server was up, so each step has 100 fewer players than asked.
+
+| players | CPU | loop delay p99 | data out | update delay p95 | ping p95 |
+|---|---|---|---|---|---|
+| 150 | 22% | 17 ms | 3.7 MB/s | 47 ms | 2 ms |
+| 400 | 54% | 40 ms | 10.7 MB/s | 50 ms | 16 ms |
+| 650 | 83% | 78 ms | 17.3 MB/s | 78 ms | 38 ms |
+| 900 | full | 153 ms | 24.9 MB/s | 168 ms | 113 ms |
+
+Everyone in one area, fighting (`CROWD=meadow`): 100 players 12% CPU, 200 25%, 300 36% (update delay p95 50 ms, 30 MB/s out).
