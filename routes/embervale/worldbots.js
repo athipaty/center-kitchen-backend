@@ -145,7 +145,10 @@ function startWorldBots(port) {
     s.on("peer", peer);
     s.on("peers", (b) => { if (b && Array.isArray(b.p)) for (const m of b.p) peer(m); });
     s.on("left", (m) => m && me.humans.delete(m.peer));
-    s.on("mobs", (m) => { if (!m || m.z !== zone) return; me.wb = m.wb && Number.isInteger(m.wb.i) && Array.isArray(m.wb.s) ? m.wb : null; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) for (const [i, ...st] of m.md) me.mobs[i] = st; });
+    s.on("mobs", (m) => { if (!m || m.z !== zone) return; me.wb = m.wb && Number.isInteger(m.wb.i) && Array.isArray(m.wb.s) ? m.wb : null; if (Array.isArray(m.mb)) me.mobs = m.mb; else if (Array.isArray(m.md) && me.mobs) {
+      for (const [i, ...st] of m.md) me.mobs[i] = st;
+      if (Array.isArray(m.mm)) for (let k = 0; k + 2 < m.mm.length; k += 3) { const o = me.mobs[m.mm[k]]; if (o) me.mobs[m.mm[k]] = [o[0] + m.mm[k + 1], o[1] + m.mm[k + 2], ...o.slice(2)]; }
+    } });
     const nearHuman = (x, y, r = 260) => { const now = Date.now(); for (const [id, h] of me.humans) { if (now - h.t > 20000) { me.humans.delete(id); continue; } if (Math.hypot(h.x - x, h.y - y) < r) return true; } return false; };
     const mob = (i) => (me.wb && i === me.wb.i ? me.wb.s : me.mobs && me.mobs[i]); // [x, y, hp per mille, flags]
     const isBoss = (i) => (me.wb && i === me.wb.i) || !!(G.mobs && G.mobs[i] && G.mobs[i].d?.boss);
@@ -433,7 +436,7 @@ function startWorldBots(port) {
       me.zone = zone;
       // positions to a tenth of a pixel: whole numbers wobble enough to flip a hero walking straight up the screen
       s.emit("presence", { v: 1, n: name, c: cls, z: zone, x: Math.round(me.x * 10) / 10, y: Math.round(me.y * 10) / 10, f: me.face, b: 0, lk: me.look, rb: 0, j3: 0, bt: 0,
-        lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
+        lv: me.lv, pg: Math.round((me.pgNow || me.pg) / 10) * 10, dz: 2, dm: 1, mv: moving ? 1 : 0, sp: moving ? speed() : 0, ...(me.riding ? { rd: me.riding } : {}), ...(moving && me.wp ? { vx: me.vx, vy: me.vy, wp: [me.wp] } : {}),
         st: me.mode === "rest" ? 1 : 0, d: 0, w: weapon, h: me.h, ...(me.wd ? { wd: me.wd } : {}), ar: me.ar, hp: Math.round(mh * me.hp / 100), mh, ch: [], em: me.em,
         id: "bot" + k, zt: 0, hd: me.mode === "afk" ? 1 : 0, hx: me.hx, ...(me.mode === "hunt" && me.tgt >= 0 ? { tg: me.tgt } : {}), ti: "Helper", ...(me.cs ? { cs: me.cs } : {}), ...(me.sc.length ? { sc: me.sc } : {}), ...(me.rf ? { rf: me.rf } : {}), ...(petNow(now, moving) || {}), ts: now });
       timer = setTimeout(tick, moving ? 200 : me.mode === "hunt" ? 300 : 1000);

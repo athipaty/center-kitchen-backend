@@ -22,7 +22,7 @@ const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
 const { attachVoice } = require("./voice");
 const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
-const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta } = require("./netpack");
+const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta, mobSplit } = require("./netpack");
 const { BOT_IDS } = require("./worldbots"); // (game v2.3.309) helper bots: marked, and not counted as players
 
 const CHANNEL_CAP = 40;
@@ -234,10 +234,10 @@ function bossTick(ns, nowMs) {
 function sendMobs(ns, key, s, force) {
   const now = Date.now(), wb = s.sim.bossState(), snap = s.sim.snapshot(), evs = s.sim.evs;
   const lastEv = evs.length ? evs[evs.length - 1].i : 0, wbKey = wb ? JSON.stringify(wb) : "";
-  const hidden = []; let allDelta = true, allEvNew = true;
+  const hidden = []; let allDelta = true, allEvNew = true, allMove = true;
   for (const sid of ns.adapter.rooms.get(key) || []) {
     const so = ns.sockets.get(sid); if (!so) continue;
-    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else { if (!so.data.mobDelta) allDelta = false; if (!so.data.evNew) allEvNew = false; }
+    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else { if (!so.data.mobDelta) allDelta = false; if (!so.data.evNew) allEvNew = false; if (!so.data.mobMove) allMove = false; }
   }
   const md = !force && !s.forceFull && allDelta && s.lastSnap && now - (s.fullAt || 0) < MOB_FULL_MS ? mobDelta(s.lastSnap, snap) : null;
   let msg;
@@ -246,7 +246,8 @@ function sendMobs(ns, key, s, force) {
     if (!md.length && lastEv === s.lastEv && wbKey === s.lastWb && now - (s.sentAt || 0) < MOB_IDLE_MS) return;
     // (game v2.3.128, dz:2) only the events since the last message (en:1), not the last 32 again each time
     const ev = lastEv === s.lastEv ? null : allEvNew ? evs.filter((e) => e.i > (s.lastEv || 0)) : evs;
-    msg = { z: s.zone, md, ...(ev ? { ev } : {}), ...(ev && allEvNew ? { en: 1 } : {}), ...(wb ? { wb } : {}) };
+    const sp = allMove ? mobSplit(s.lastSnap, md) : null;
+    msg = { z: s.zone, md: sp ? sp.md : md, ...(sp && sp.mm.length ? { mm: sp.mm } : {}), ...(ev ? { ev } : {}), ...(ev && allEvNew ? { en: 1 } : {}), ...(wb ? { wb } : {}) };
   }
   s.sentAt = now; s.lastSnap = snap; s.lastEv = lastEv; s.lastWb = wbKey;
   (hidden.length ? ns.to(key).except(hidden) : ns.to(key)).emit("mobs", msg);
@@ -420,6 +421,7 @@ function attachEmbervale(io) {
           if (Object.keys(presence).length > MAX_PRESENCE_KEYS) { socket.data.presence = null; return; }
         } else { presence = msg; socket.data.presence = presence; socket.data.dirty = true; }
         socket.data.mobDelta = presence.dz === 1 || presence.dz === 2;
+        socket.data.mobMove = presence.dm === 1; // takes small moves (mm, netpack.js)
         socket.data.evNew = presence.dz === 2; // takes monster events once each (en:1)
         if (wasHidden && !presence.hd && socket.data.zoneRoom) { const sb = sims.get(socket.data.zoneRoom); if (sb) sb.forceFull = true; }
 
