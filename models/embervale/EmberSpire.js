@@ -17,6 +17,7 @@ const emberSpireSchema = new mongoose.Schema(
     heroes: { type: mongoose.Schema.Types.Mixed, default: {} },   // "<hero name as hex>" -> highest floor ever
     pend: { type: [mongoose.Schema.Types.Mixed], default: [] },   // bought or won, not yet confirmed by the game: { r, id, n, b }
     cday: { type: String, default: "" },    // the Thai day of the boss chests below
+    sg: { type: String, default: "" },      // the last invasion of Hearthvale (siege.js) this account got its chest for
     cfl: { type: [Number], default: [] },   // boss floors whose chest was opened that day
   },
   { timestamps: true, minimize: false }

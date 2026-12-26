@@ -288,4 +288,4 @@ function startSpire(ns) {
   setInterval(() => { for (const r of [...runs.values()]) { try { tickRun(ns, r); } catch { endRun(ns, r, "gone"); } } }, TICK_MS).unref();
 }
 
-module.exports = { attachSpire, startSpire, spireHits, floorPlan, SpireSim, chestFor, openChest, weekOf, lastWeek, startFloors, coinsFor, book, payFloor, ranks, SHOP, BLESS, _runs: runs, _clearRanks: () => { topCache = { at: 0, week: "", top: [], champs: [] }; } };
+module.exports = { heroOf, attachSpire, startSpire, spireHits, floorPlan, SpireSim, chestFor, openChest, weekOf, lastWeek, startFloors, coinsFor, book, payFloor, ranks, SHOP, BLESS, _runs: runs, _clearRanks: () => { topCache = { at: 0, week: "", top: [], champs: [] }; } };

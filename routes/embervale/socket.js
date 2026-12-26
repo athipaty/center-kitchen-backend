@@ -21,6 +21,7 @@ const { attachPlay } = require("./playday");
 const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
 const { attachSpire, startSpire, spireHits } = require("./spire");
+const { attachSiege, startSiege } = require("./siege");
 const { attachVoice } = require("./voice");
 const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
 const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta, mobSplit } = require("./netpack");
@@ -295,6 +296,7 @@ function attachEmbervale(io) {
   setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
   warNs = ns; startGuildWar(ns); // the evening guild war over Emberkeep
+  startSiege(ns, sims, channels); // monsters attack Hearthvale three times a day
   startSpire(ns); // the Sigil Spire: private challenge rooms
   startMonitor(io, ns); // server health for the admin window, and the full-house limit
 
@@ -327,6 +329,7 @@ function attachEmbervale(io) {
     attachGuildWarAdmin(socket, ns);
     attachBrawl(socket, ns);  // the open arena: no queue, up to 20 fighters
     attachSpire(socket, ns);  // the Sigil Spire (challenge tower)
+    attachSiege(socket);      // the invasion of Hearthvale
     attachVoice(socket, ns);  // party voice chat: passes the connection setup between party members
     attachPvp(socket, ns);    // player fights: the server checks every hit on another player
     attachErrors(socket);     // admin window: players' script errors
@@ -449,7 +452,7 @@ function attachEmbervale(io) {
         if (moved) {
           if (socket.data.zoneRoom) socket.leave(socket.data.zoneRoom);
           socket.data.zone = zone;
-          socket.data.zoneRoom = zone && hasSim(zone) ? `${socket.data.channel}|${zone}` : null;
+          socket.data.zoneRoom = zone && (hasSim(zone) || zone === "siege") ? `${socket.data.channel}|${zone}` : null;
           socket.data.hxSeen = 0;
           if (socket.data.zoneRoom) { socket.join(socket.data.zoneRoom); const sa = ensureSim(socket.data.zoneRoom, zone); if (sa) sa.forceFull = true; }
         }
