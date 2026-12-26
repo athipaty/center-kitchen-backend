@@ -24,7 +24,7 @@ put("geodebulwark mirefang", 200, { b: 1 });                                  //
 put("hrimspire hollowblade krakenmaw", 300, { b: 1 });
 
 /* ---- blessings: k -> how many times it can be taken in one run ---- */
-const BLESS = { fury: 5, leech: 3, shield: 3, swift: 2, vital: 4, keen: 4, guard: 3, focus: 2, time: 3 };
+const BLESS = { fury: 5, leech: 3, shield: 3, swift: 2, vital: 4, keen: 4, guard: 3, focus: 2, time: 3, blast: 3, storm: 3, blades: 3 };
 
 /* ---- the week begins on Monday, Thai time ---- */
 const weekOf = (ms = Date.now()) => { const d = new Date(ms + 7 * 3600e3), back = (d.getUTCDay() + 6) % 7; return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back)).toISOString().slice(0, 10); };
@@ -42,20 +42,29 @@ const isBoss = (f) => f % BOSS_EVERY === 0;
 
 // base: the hero's level when the run began. Floor 1 is five levels below it; each floor is one level higher; past the
 // highest monsters (Lv 97) they keep growing by HP and, more slowly, by how hard they hit.
-function floorPlan(base, floor, rand = Math.random) {
+// (game v2.3.732) floors between the bosses can be special: "horde" (many weak ones at once), "champ" (one champion with
+// better drops) and "loot" (30 seconds in a treasure room; running out of time there is not a defeat).
+// "x" is how much better a monster's drops are, on top of its share of its full HP: a monster at 40% HP drops 40% as often,
+// so the soft first floors are no better to hunt on than the open world.
+const LOOT_MS = 30_000;
+const kindOf = (floor, rand) => { if (floor < 2 || isBoss(floor)) return ""; const r = rand(); return r < 0.2 ? "horde" : r < 0.36 ? "champ" : r < 0.46 ? "loot" : ""; };
+function floorPlan(base, floor, rand = Math.random, kind = kindOf(floor, rand)) {
   const lv = Math.max(12, base - 6 + floor), over = Math.max(0, lv - 97), gH = 1.08 ** over, gA = 1.03 ** over;
   // the first floors are a warm-up: monsters start at 40% of their HP and half their attack, and are their full selves from floor 20
   const t20 = Math.min(1, (floor - 1) / 19), sH = 0.4 + 0.6 * t20, sA = 0.5 + 0.5 * t20;
   const pool = near(NORMAL, Math.min(lv, 97), 8), kinds = [], out = [];
   while (kinds.length < 3) { const m = pickOf(pool, rand); if (!kinds.includes(m)) kinds.push(m); }
-  const one = (m) => ({ t: m.id, l: lv, h: Math.round(m.hp * gH * sH), a: Math.round(m.atk * gA * sA) });
+  const one = (m, h = 1, a = 1, x = 1) => ({ t: m.id, l: lv, h: Math.max(1, Math.round(m.hp * gH * sH * h)), a: Math.round(m.atk * gA * sA * a), x: Math.round(sH * h * x * 1000) / 1000 });
   if (isBoss(floor)) {
     // region bosses are made for parties with minutes to spare: here one is measured against the monsters of its level
     const b = pickOf(near(BOSSES, Math.min(lv, 97), 3), rand), t = typical(lv);
     out.push({ t: b.id, l: lv, h: Math.round(t.hp * 10 * gH * sH), a: Math.round(t.atk * 1.4 * gA * sA), b: 1 });
     for (let k = 0; k < 4; k++) out.push(one(kinds[k % 2]));
-  } else { const n = Math.min(10, 6 + Math.floor(floor / 8)); for (let k = 0; k < n; k++) out.push(one(kinds[k % 3])); }
-  return { floor, lv, boss: isBoss(floor), ms: isBoss(floor) ? BOSS_MS : FLOOR_MS, mobs: out };
+  } else if (kind === "horde") for (let k = 0; k < 14; k++) out.push(one(kinds[k % 3], 0.45, 0.6));
+  else if (kind === "loot") for (let k = 0; k < 10; k++) out.push(one(kinds[k % 3], 0.2, 0.3, 8));
+  else if (kind === "champ") { out.push({ ...one(kinds[0], 4, 1.4, 1.5), c: 1 }); for (let k = 0; k < 4; k++) out.push(one(kinds[1 + (k % 2)])); }
+  else { const n = Math.min(10, 6 + Math.floor(floor / 8)); for (let k = 0; k < n; k++) out.push(one(kinds[k % 3])); }
+  return { floor, lv, boss: isBoss(floor), kind, ms: isBoss(floor) ? BOSS_MS : kind === "loot" ? LOOT_MS : FLOOR_MS, mobs: out };
 }
 const coinsFor = (floor) => (isBoss(floor) ? COIN_BOSS : COIN);
 const startFloors = (best) => { const cp = Math.floor((best || 0) / BOSS_EVERY) * BOSS_EVERY; return cp ? [1, cp + 1] : [1]; };
@@ -67,18 +76,18 @@ class SpireSim extends ZoneSim {
     const { w, h } = this.Z, T = 32, cx = (w / 2) * T, cy = (h / 2) * T;
     this.wade = false;
     this.mobs = plan.mobs.map((s, i) => {
-      const b = MOBS[s.t], d = { ...b, lv: s.l, hp: s.h, atk: s.a, aggro: true, night: false, calls: false, pack: false, drops: [], sigChance: 0 };
+      const b = MOBS[s.t], d = { ...b, lv: s.l, hp: s.h, atk: s.a, aggro: true, night: false, calls: false, pack: false, drops: s.b ? [] : (b.drops || []).map(([i, c]) => [i, Math.min(0.95, c * s.x)]), sigChance: s.b ? 0 : (b.sigChance || 0) * s.x };
       const n = plan.mobs.length, a = s.b ? -Math.PI * 0.75 : -Math.PI * (0.75 + 1.05 * ((i + 0.5) / n - 0.5)), r = s.b ? 120 : 190 + (i % 2) * 40;
       let x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
       if (!this.canStand(x, y, 11)) { x = cx; y = cy; }
       return { type: s.t, idx: i, d, x, y, sx: x, sy: y, hp: d.hp, calls: 0, state: "idle", atkT: 0, wT: 99, tx: null, ty: null, face: 1, dead: false, slowUntil: 0, ail: null, ailUntil: 0, moving: false,
-        slamT: 7, slamAt: 0, zoneT: 6, sigT: 9, stunUntil: 0, dmg: new Map(), pty: new Map(), respawnAt: 1e12, elite: 0, wake: 2.6 + (s.b ? 0 : i * (plan.boss ? 6 : 3)) }; // they come a few at a time
+        slamT: 7, slamAt: 0, zoneT: 6, sigT: 9, stunUntil: 0, dmg: new Map(), pty: new Map(), respawnAt: 1e12, elite: 0, wake: 2.6 + (s.b ? 0 : i * (plan.boss ? 4 : plan.kind === "horde" ? 0.25 : 1.4)) }; // they come a few at a time
     });
     this.base = this.mobs.length;
   }
   summon() { return []; }
   spawn(type, m) { return m || super.spawn(type, m); }
-  kill(m) { m.dead = true; m.hp = 0; m.slamAt = 0; m.mv = null; m.dmg = new Map(); }
+  kill(m) { m.mv = null; m.world = false; super.kill(m); m.respawnAt = 1e12; } // the ordinary drops, rolled here
   hit(p, h) { if (this.now < INTRO_MS / 1000) return; const d = { ...h }; delete d.mx; super.hit(p, d); }
   updateMob(m, dt, T) {
     if (m.dead || this.now < INTRO_MS / 1000) return;
@@ -111,6 +120,24 @@ async function payFloor(acct, floor, hero, now = Date.now()) {
   if (floor > d.best) await EmberSpire.updateOne({ acct, week: d.week, best: { $lt: floor } }, { $set: { best: floor, bestLv: hero.lv, bestName: hero.name, bestCls: hero.cls, bestAt: now } });
   await EmberSpire.updateOne({ acct }, { $max: { ["heroes." + heroKey(hero.name)]: floor } });
   return { coins: u.modifiedCount ? c : 0, got: d.got + (u.modifiedCount ? c : 0) };
+}
+/* ---- a boss floor's chest: the first time each day (Thai time), for floors 5 to 50 ---- */
+const CHEST_MAX = 50, RELICS = ["geodebulwark", "mirefang", "hrimspire", "hollowblade", "krakenmaw"];
+const dayOf = (ms = Date.now()) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
+function chestFor(floor, bossId, rand = Math.random) {
+  const hi = floor >= 20, out = [{ id: "glintstone", n: hi ? 2 : 1 }, { id: "emberore", n: hi ? 2 : 1 }];
+  if (floor % 10 === 0 || rand() < 0.35) out.push({ id: "gearbox", n: 1 });
+  if (rand() < (hi ? 0.25 : 0.15)) out.push({ id: "sigilbox", n: 1 });
+  if (rand() < 0.08 && bossId && MOBS[bossId]?.sigChance) out.push({ id: bossId + "_sig", n: 1 });
+  if (floor >= 15 && rand() < 0.03) out.push({ id: pickOf(RELICS, rand), n: 1, b: 1 });
+  return out;
+}
+async function openChest(acct, floor, bossId, now = Date.now()) {
+  if (!isBoss(floor) || floor > CHEST_MAX) return null;
+  const day = dayOf(now), t = now.toString(36), items = chestFor(floor, bossId).map((x, i) => ({ r: `c${t}.${floor}.${i}`, ...x }));
+  await EmberSpire.updateOne({ acct, cday: { $ne: day } }, { $set: { cday: day, cfl: [] } });
+  const u = await EmberSpire.updateOne({ acct, cday: day, cfl: { $ne: floor } }, { $push: { cfl: floor, pend: { $each: items } } });
+  return u.modifiedCount ? items : null;
 }
 const byRank = (a, b) => b.best - a.best || b.lv - a.lv || a.at - b.at;
 let topCache = { at: 0, week: "", top: [], champs: [] };
@@ -149,9 +176,10 @@ function offer(r, rand = Math.random) {
   while (out.length < 3 && pool.length) out.push(...pool.splice(Math.floor(rand() * pool.length), 1));
   return out;
 }
-const floorMsg = (r, now) => ({ floor: r.floor, boss: r.plan.boss, lv: r.plan.lv, ms: Math.max(0, r.endAt - now), of: r.ms, intro: Math.max(0, r.goAt - now), mobs: r.plan.mobs, bless: r.bless, from: r.from });
+const floorMsg = (r, now) => ({ floor: r.floor, boss: r.plan.boss, kind: r.plan.kind, lv: r.plan.lv, ms: Math.max(0, r.endAt - now), of: r.ms, intro: Math.max(0, r.goAt - now), mobs: r.plan.mobs, bless: r.bless, from: r.from });
 function beginFloor(ns, r, now = Date.now()) {
-  r.plan = floorPlan(r.hero.lv, r.floor); r.sim = new SpireSim(r.plan); r.state = "fight"; r.evSent = 0;
+  const k = kindOf(r.floor, Math.random); r.plan = floorPlan(r.hero.lv, r.floor, Math.random, k && k === r.plan?.kind ? "" : k); // never the same special floor twice running
+  r.sim = new SpireSim(r.plan); r.state = "fight"; r.evSent = 0;
   r.goAt = now + INTRO_MS; r.ms = r.plan.ms + 15_000 * (r.bless.time || 0); r.endAt = r.goAt + r.ms; r.picks = null;
   tell(ns, r, "spireFloor", floorMsg(r, now));
 }
@@ -164,11 +192,12 @@ async function cleared(ns, r) {
   r.state = "paying"; r.cleared++;
   let pay = { coins: 0, got: 0 };
   try { pay = await payFloor(r.acct, r.floor, r.hero); } catch { pay.err = 1; }
+  let chest = null; try { chest = await openChest(r.acct, r.floor, r.plan.boss && r.plan.mobs[0].t); } catch { /* the floor still counts */ }
   if (runs.get(r.acct) !== r) return;
   r.coins += pay.coins; topCache.at = 0;
   if (r.floor >= MAX_FLOOR) return endRun(ns, r, "top");
-  r.state = "pick"; r.picks = offer(r); r.pickAt = Date.now() + PICK_MS;
-  tell(ns, r, "spireClear", { floor: r.floor, coins: pay.coins, week: pay.got, max: WEEK_COINS, ...(pay.err ? { err: 1 } : {}), picks: r.picks, bless: r.bless, ms: PICK_MS });
+  r.state = "pick"; r.picks = offer(r); const ms = PICK_MS + (chest ? 10_000 : 0); r.pickAt = Date.now() + ms;
+  tell(ns, r, "spireClear", { floor: r.floor, coins: pay.coins, week: pay.got, max: WEEK_COINS, ...(pay.err ? { err: 1 } : {}), picks: r.picks, bless: r.bless, ms, ...(chest ? { chest } : {}) });
   if (!r.picks.length) { r.floor++; beginFloor(ns, r); }
 }
 function take(ns, r, k) {
@@ -181,7 +210,7 @@ function tickRun(ns, r, now = Date.now()) {
   if (r.state === "pick") { if (now >= r.pickAt) take(ns, r, r.picks[0]); return; }
   if (r.state !== "fight") return;
   const p = s && s.data.presence;
-  if (now >= r.endAt) { endRun(ns, r, "time"); return; }
+  if (now >= r.endAt) { if (r.plan.kind === "loot") cleared(ns, r); else endRun(ns, r, "time"); return; }
   const here = p && p.z === "spire" ? [{ id: clean(p.id || s.id, 16), x: Number(p.x) || 0, y: Number(p.y) || 0, dead: !!p.d, away: false }] : [];
   r.sim.tick(TICK_MS / 1000, here);
   sendRun(s, r);
@@ -215,7 +244,7 @@ function attachSpire(socket, ns) {
     const [d, t] = await Promise.all([book(acct()), ranks()]), name = clean(socket.data.presence?.n, 16), best = d.heroes?.[heroKey(name)] || 0;
     const at = t.top.findIndex((x) => x.acct === acct()), ch = t.champs.findIndex((x) => x.acct === acct() && x.name === name);
     socket.emit("spireInfo", { best, starts: startFloors(best), coins: d.coins, got: d.got, max: WEEK_COINS, week: d.best, rank: at + 1, minLv: MIN_LV, ends: weekEnds(d.week) - Date.now(), title: ch + 1,
-      paid: d.fl, top: t.top.slice(0, 20).map((x) => ({ n: x.name, c: x.cls, l: x.lv, f: x.best, ...(x.acct === acct() ? { me: 1 } : {}) })), shop: SHOP, pend: d.pend, run: runs.has(acct()) ? 1 : 0 });
+      paid: d.fl, top: t.top.slice(0, 20).map((x) => ({ n: x.name, c: x.cls, l: x.lv, f: x.best, ...(x.acct === acct() ? { me: 1 } : {}) })), shop: SHOP, pend: d.pend, chest: d.cday === dayOf() ? d.cfl : [], chestMax: CHEST_MAX, run: runs.has(acct()) ? 1 : 0 });
   }
   on("spireInfo", async () => { if (!slow(250)) await info(); });
   on("spireStart", async (m) => {
@@ -259,4 +288,4 @@ function startSpire(ns) {
   setInterval(() => { for (const r of [...runs.values()]) { try { tickRun(ns, r); } catch { endRun(ns, r, "gone"); } } }, TICK_MS).unref();
 }
 
-module.exports = { attachSpire, startSpire, spireHits, floorPlan, SpireSim, weekOf, lastWeek, startFloors, coinsFor, book, payFloor, ranks, SHOP, BLESS, _runs: runs, _clearRanks: () => { topCache = { at: 0, week: "", top: [], champs: [] }; } };
+module.exports = { attachSpire, startSpire, spireHits, floorPlan, SpireSim, chestFor, openChest, weekOf, lastWeek, startFloors, coinsFor, book, payFloor, ranks, SHOP, BLESS, _runs: runs, _clearRanks: () => { topCache = { at: 0, week: "", top: [], champs: [] }; } };
