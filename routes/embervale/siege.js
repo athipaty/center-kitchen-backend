@@ -73,7 +73,7 @@ class SiegeSim extends ZoneSim {
       for (let k = 0; k < 12; k++) { const a = Math.random() * 6.28, r = Math.random() * 70, qx = gx * T + Math.cos(a) * r, qy = gy * T + Math.sin(a) * r; if (this.canStand(qx, qy, 11)) { x = qx; y = qy; break; } }
       const m = { type: s.t, idx: i, d, x, y, sx: x, sy: y, hp: d.hp, calls: 0, sum: 9, state: "idle", atkT: 0, wT: 99, tx: null, ty: null, face: 1, dead: false, slowUntil: 0, ail: null, ailUntil: 0, moving: false,
         slamT: this.now + 9, slamAt: 0, zoneT: this.now + 9, sigT: this.now + 12, stunUntil: 0, dmg: new Map(), pty: new Map(), respawnAt: 1e12, elite: 0, wake: this.now + 2 + (s.b ? 0 : Math.floor(i / 3) * 2.2),
-        am: s.a, hurt: s.b ? 0.008 : 0.003 * 9 / small };
+        am: s.a, hurt: (s.b ? 0.006 : 0.003 * 9 / small) * (n === 1 ? 0.55 : n === 2 ? 0.8 : 1) };
       if (s.b) this.boss = m; return m;
     });
     this.base = this.mobs.length; this.dealt = 0; this.t0 = this.now; this.endAt = this.now + (last ? BOSS_S : WAVE_S); this.fresh = true;
@@ -179,7 +179,8 @@ function tickFights(now = Date.now()) {
     const sim = f.sim;
     for (const m of sim.members.values()) if (m.on) { const s = NS.sockets.get(m.sid); if (!s || s.data.channel !== f.ch) { m.on = false; m.lostAt = now; } }
     const n = sim.here();
-    if (!CHANNELS.has(f.ch)) { close(f); continue; }
+    // everybody left the channel: before the start it opens again when somebody is back; a battle waits for them a while (below)
+    if (sim.state === "lobby" && !CHANNELS.has(f.ch)) { close(f); doneId.delete(f.ch); continue; }
     if (sim.state === "lobby") {
       if (n) SIMS.set(roomOf(f.ch), f.s);
       if (now >= f.at && n) { sim.startWave(); NS.to(f.ch).emit("siegeNews", news(f, "on")); }
