@@ -20,6 +20,7 @@ const { attachJourney } = require("./journey");
 const { attachPlay } = require("./playday");
 const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
+const { attachSpire, startSpire, spireHits } = require("./spire");
 const { attachVoice } = require("./voice");
 const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
 const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta, mobSplit } = require("./netpack");
@@ -294,6 +295,7 @@ function attachEmbervale(io) {
   setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
   warNs = ns; startGuildWar(ns); // the evening guild war over Emberkeep
+  startSpire(ns); // the Sigil Spire: private challenge rooms
   startMonitor(io, ns); // server health for the admin window, and the full-house limit
 
   // Logging in is optional: guests can play too (their progress stays on their device).
@@ -324,6 +326,7 @@ function attachEmbervale(io) {
     attachGuildWar(socket, ns); // Emberkeep guild war: owner, schedule
     attachGuildWarAdmin(socket, ns);
     attachBrawl(socket, ns);  // the open arena: no queue, up to 20 fighters
+    attachSpire(socket, ns);  // the Sigil Spire (challenge tower)
     attachVoice(socket, ns);  // party voice chat: passes the connection setup between party members
     attachPvp(socket, ns);    // player fights: the server checks every hit on another player
     attachErrors(socket);     // admin window: players' script errors
@@ -431,7 +434,7 @@ function attachEmbervale(io) {
         if (moved) {
           // the region's presence room: full updates flow between everyone in it
           if (socket.data.presRoom) socket.leave(socket.data.presRoom);
-          socket.data.presRoom = zone ? `${socket.data.channel}@${zone}` : null;
+          socket.data.presRoom = zone && zone !== "spire" ? `${socket.data.channel}@${zone}` : null;
           if (socket.data.presRoom) {
             socket.join(socket.data.presRoom);
             // catch up on everyone already here (they may be standing still and sending nothing)
@@ -450,6 +453,7 @@ function attachEmbervale(io) {
           socket.data.hxSeen = 0;
           if (socket.data.zoneRoom) { socket.join(socket.data.zoneRoom); const sa = ensureSim(socket.data.zoneRoom, zone); if (sa) sa.forceFull = true; }
         }
+        if (zone === "spire") spireHits(ns, socket, presence, msg);
         // hits this player reports on the server's monsters
         const s = socket.data.zoneRoom && sims.get(socket.data.zoneRoom);
         if (s && Array.isArray(msg.hx)) { // new hits come with a change of hx
