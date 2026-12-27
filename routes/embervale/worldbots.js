@@ -17,7 +17,7 @@ const ZONE_PLAN = [
 ];
 // the fields by the levels they suit (game js/data.js lvl): a hero on its own moves on to the next one as it outgrows its field
 const FIELDS = [["meadow", 1, 10], ["heights", 6, 15], ["farms", 9, 18], ["woods", 11, 20], ["dunes", 21, 32], ["frost", 43, 55], ["fen", 56, 70], ["coast", 68, 80]];
-const NAMES = ["Mira", "ฟ้าใส", "Kade", "Ploy", "น้องมุก", "Toby", "Bank", "ต้นกล้า", "Juno", "Fah", "Rowan", "ขนุน", "Nell", "Mook", "ใบเตย", "Otto"]; // English and Thai, like the players
+const NAMES = ["Arin", "มะลิ", "Theo", "Praew", "น้องข้าวปั้น", "Finn", "Nine", "ปุยฝ้าย", "Lyra", "Mint", "Soren", "มะปราง", "Wade", "Jane", "ไข่มุก", "Hugo"]; // English and Thai, like the players (new set Dec 27, owner request)
 const CLS = [["novice", "club"], ["warden", "sword"], ["arcanist", "wand"], ["ranger", "bow"], ["cleric", "mace"]];
 const HATS = [null, "strawhat", "ribbon", "sprout", "scarecrowhat", "thorncrown"];
 // each class swings at its own pace (ms); damage scales with it, so every class finishes a monster in about the same time
