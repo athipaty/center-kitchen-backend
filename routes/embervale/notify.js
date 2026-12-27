@@ -2,6 +2,8 @@
 //   - "someone is playing": when the game goes from nobody online to someone online (at most once every 10 minutes)
 //   - player-count milestones (5, 10, 20, 50 ...), each once per Thai day
 //   - new accounts, gathered for a minute so a rush of sign-ups is one notification
+//   - new Android testers (routes/embervale/testers.js), gathered the same way: only how many, never an email or a name,
+//     because players are told only the game team sees those and a topic can be read by anyone who knows it
 // EMBERVALE_NTFY_URL picks another ntfy server (default https://ntfy.sh). The topic name acts as its password on
 // ntfy.sh, so it lives only in the server's environment.
 const topic = () => String(process.env.EMBERVALE_NTFY_TOPIC || "").trim();
@@ -69,4 +71,19 @@ function newAccount(username, how) {
   NEW.timer.unref?.();
 }
 
-module.exports = { notify, startOnlineWatch, checkOnline, newAccount, _setSend: (f) => { send = f; }, _W: W };
+// new Android testers: gathered for a minute; total = everyone on the list now
+const TST = { n: 0, total: 0, timer: null };
+const TESTERS_NEEDED = 12;
+function newTester(total, wait = 60_000) {
+  if (!topic()) return;
+  TST.n++; TST.total = total;
+  if (TST.timer) return;
+  TST.timer = setTimeout(() => {
+    const n = TST.n, all = TST.total, left = TESTERS_NEEDED - all; TST.n = 0; TST.timer = null;
+    notify(n === 1 ? "📱 มีคนสมัครทดสอบแอป!" : `📱 มีคนสมัครทดสอบแอป ${n} คน!`,
+      `ในรายชื่อเกมมี ${all} คนแล้ว ` + (left > 0 ? `ขาดอีก ${left} คนจะครบ ${TESTERS_NEEDED}` : `ครบ ${TESTERS_NEEDED} คนแล้ว 🎉`) + " เปิดดูอีเมลในเกมที่ Scout Nova แล้วเพิ่มใน Play Console", ["clap"], 4);
+  }, wait);
+  TST.timer.unref?.();
+}
+
+module.exports = { notify, startOnlineWatch, checkOnline, newAccount, newTester, _setSend: (f) => { send = f; }, _W: W };
