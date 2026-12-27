@@ -22,7 +22,7 @@ let ok = 0, bad = 0; const t = (c, msg) => { console.log((c ? "✓ " : "✗ ") +
   const ET = require(root + "models/embervale/EmberTester"), db = new Map(), real = setTimeout;
   ET.findOne = ({ email }) => ({ lean: async () => db.get(email) || null }); ET.estimatedDocumentCount = async () => db.size; ET.countDocuments = async () => db.size;
   ET.updateOne = async ({ email }) => { db.set(email, { email }); };
-  const app = require("express")(); app.use(require("express").json()); app.use(require(root + "routes/embervale/testers.js").router);
+  const app = require("express")(); app.use(require("express").json()); app.use(require(root + "routes/embervale/testers.js").testersRouter);
   const srv = app.listen(0, "127.0.0.1"); await new Promise(r => srv.once("listening", r));
   global.setTimeout = (f, ms, ...a) => real(f, ms === 60000 ? 20 : ms, ...a); sent.length = 0;
   const post = () => fetch(`http://127.0.0.1:${srv.address().port}/testers`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "someone@gmail.com", name: "SecretHero" }) }).then(r => r.json());
