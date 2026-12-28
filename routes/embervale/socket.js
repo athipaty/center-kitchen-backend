@@ -12,7 +12,7 @@ const { attachSocial, getParty } = require("./social");
 const { attachTrade } = require("./trade");
 const { attachMarket } = require("./market");
 const { attachGuild } = require("./guild");
-const { attachMod, loadModeration, filterPresenceChat } = require("./mod");
+const { cleanDevice, attachMod, loadModeration, filterPresenceChat } = require("./mod");
 const { attachArena } = require("./arena");
 const { startGuildWar, attachGuildWar, attachGuildWarAdmin, warMonster, warOn } = require("./guildwar");
 const { attachErrors } = require("./errors");
@@ -376,6 +376,7 @@ function attachEmbervale(io) {
         socket.data.pb = msg?.pb >= 1 && msg?.pb <= 3; // the game takes batched "peers" messages
         socket.data.pd = msg?.pb === 2 || msg?.pb === 3; // ...and only the changes (game v2.3.127)
         socket.data.pf = msg?.pb === 3;                   // ...and one far message for the whole channel (game v2.3.128)
+        socket.data.dv = cleanDevice(msg?.dv);            // what they play on, shown to admins only (game v2.3.757)
         const { key, n } = pickChannel(cleanRoom(msg?.room));
         if (!channels.has(key)) channels.set(key, new Set());
         channels.get(key).add(socket.id);

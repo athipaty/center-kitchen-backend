@@ -61,6 +61,16 @@ function chatAllowed(socket, kind, text, to) {
   return true;
 }
 
+// (game v2.3.757) what an online player plays on, for admins only. Held in memory while they are connected, never stored.
+// The game says it when it joins ({os, app}); an older game is read from its browser's name
+const OSES = ["Android", "iOS", "Windows", "Mac", "Linux", "Other"];
+function deviceOf(s) {
+  const d = s.data.dv; if (d) return d;
+  const ua = String((s.handshake && s.handshake.headers && s.handshake.headers["user-agent"]) || "");
+  return { os: /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iOS" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "Mac" : /Linux|CrOS/i.test(ua) ? "Linux" : "Other", app: 0 };
+}
+const cleanDevice = (d) => (d && typeof d === "object" && OSES.includes(d.os) ? { os: d.os, app: d.app === 1 ? 1 : 0 } : null);
+
 function playerRow(s) {
   const p = s.data.presence || {}, m = mutedFor(s);
   return { peer: s.id, name: nameOf(s), account: s.data.username || null, lv: Number(p.lv) || 1, zone: clean(p.z, 16), channel: s.data.channel || "", muted: m > 0 ? minutes(m) : 0, admin: isAdmin(s) };
@@ -75,6 +85,14 @@ function attachMod(socket, ns) {
   const error = (text) => socket.emit("socialError", { error: text });
   if (isAdmin(socket)) socket.emit("modHello", { admin: true });
   if (mutedFor(socket) > 0) socket.emit("modMuted", { minutes: minutes(mutedFor(socket)) });
+
+  socket.on("modDevices", (msg, ack) => {
+    try {
+      if (typeof ack !== "function" || !isAdmin(socket)) return;
+      const peers = {}; for (const s of ns.sockets.values()) if (s.data.channel) peers[s.id] = deviceOf(s);
+      ack({ peers });
+    } catch { /* ignore */ }
+  });
 
   // ---- reports: anyone can report a player who is online
   const sent = []; // { t, peer } of this socket's recent reports
@@ -159,4 +177,4 @@ function attachMod(socket, ns) {
   }, true);
 }
 
-module.exports = { attachMod, loadModeration, filterPresenceChat, chatAllowed, isAdmin, isAdminName };
+module.exports = { cleanDevice, deviceOf, attachMod, loadModeration, filterPresenceChat, chatAllowed, isAdmin, isAdminName };
