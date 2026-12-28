@@ -8,6 +8,7 @@ const emberTesterSchema = new mongoose.Schema(
     name: { type: String, default: "" },                    // the hero or account name they gave
     user: { type: String, default: "" },                    // the logged-in account, if any
     at: { type: Date, default: Date.now },
+    added: { type: Date, default: null },                   // when an admin put the email in the Play Console (game v2.3.760)
   },
   { versionKey: false }
 );
