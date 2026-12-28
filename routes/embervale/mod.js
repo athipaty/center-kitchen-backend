@@ -69,7 +69,7 @@ function deviceOf(s) {
   const ua = String((s.handshake && s.handshake.headers && s.handshake.headers["user-agent"]) || "");
   return { os: /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iOS" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "Mac" : /Linux|CrOS/i.test(ua) ? "Linux" : "Other", app: 0 };
 }
-const cleanDevice = (d) => (d && typeof d === "object" && OSES.includes(d.os) ? { os: d.os, app: d.app === 1 ? 1 : 0 } : null);
+const cleanDevice = (d) => (d && typeof d === "object" && OSES.includes(d.os) ? { os: d.os, app: d.app === 1 || d.app === 2 ? d.app : 0 } : null);
 
 function playerRow(s) {
   const p = s.data.presence || {}, m = mutedFor(s);
