@@ -1,6 +1,8 @@
 ﻿const express = require('express')
 const crypto  = require('crypto')
 const router  = express.Router()
+const { abtPublicCache } = require('../../utils/abtPublicCache')
+router.use(abtPublicCache)
 const multer = require('multer')
 const { S3Client } = require('@aws-sdk/client-s3')
 const multerS3 = require('multer-s3')
@@ -173,7 +175,12 @@ router.get('/news', async (req, res) => {
     // manage it. .limit(0) means "no limit" in Mongoose/MongoDB, so admin stays uncapped unless
     // it explicitly asks for a page size.
     const limit = parseInt(req.query.limit) || (isAdminAll ? 0 : 50)
-    const news = await AbtNews.find(filter).sort({ publishedAt: -1 }).limit(limit)
+    // The public lists only show title/images/date; the full article body is fetched by
+    // /news/:id. Leaving `content` out keeps the home page's six department feeds small.
+    // The admin list (all=1) still gets everything, since the editor opens items from it.
+    let query = AbtNews.find(filter).sort({ publishedAt: -1 }).limit(limit)
+    if (!isAdminAll) query = query.select('-content').lean()
+    const news = await query
     res.json(news)
   } catch (err) {
     res.status(500).json({ error: err.message })

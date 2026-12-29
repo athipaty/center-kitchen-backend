@@ -84,6 +84,9 @@ const embervaleOrigins = ["https://ro-six-bay.vercel.app", "http://localhost:808
 if (process.env.EMBERVALE_FRONTEND_URL) embervaleOrigins.push(process.env.EMBERVALE_FRONTEND_URL);
 app.use('/api/embervale', cors({ origin: embervaleOrigins, maxAge: 86400 }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
+// gzip JSON/HTML responses. The ABT home page's lists are Thai text (~3 bytes/char), which
+// compresses roughly 5-10x, and nothing here streams (no SSE), so this is safe globally.
+app.use(require('compression')());
 // Default limit is 100kb; ABT page saves send every block at once, and a full-page HTML block
 // (Thai text, ~3 bytes/char) alone can approach that, so saves would fail with 413.
 app.use(express.json({ limit: '1mb' }));
