@@ -275,7 +275,8 @@ class ZoneSim {
     if (dmg <= 0) return;
     if (m.world && !player.bot) { if (!m.foes) m.foes = new Map(); m.foes.set(player.id, this.now); this.wbScale(m); }
     m.hp -= dmg;
-    m.stunUntil = this.now + 0.22;
+    // (game v2.3.800) high bosses (Lv 50+) and world bosses keep walking through hits; anything else stumbles for a moment
+    if (!(m.world || m.d.world || (m.d.boss && m.d.lv >= 50))) m.stunUntil = this.now + 0.22;
     // the server's helper bots (worldbots.js) never go on the list: no drops, and never the MVP of a world boss
     if (!player.bot) {
       m.dmg.set(player.id, (m.dmg.get(player.id) || 0) + dmg);
