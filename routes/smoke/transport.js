@@ -88,6 +88,21 @@ router.post("/route", async (req, res) => {
   }
 });
 
+// Buses that go from one of the stops near you to one of the stops near where you
+// want to be: {"from":["09023"],"to":["84009"]} -> { buses } (see lta.direct).
+const MAX_DIRECT_STOPS = 20;
+router.post("/direct", async (req, res) => {
+  const { from, to } = req.body ?? {};
+  const valid = (codes) => Array.isArray(codes) && codes.length > 0 && codes.length <= MAX_DIRECT_STOPS && codes.every((c) => typeof c === "string" && /^\d{5}$/.test(c));
+  if (!valid(from) || !valid(to)) return res.status(400).json({ error: `from and to must be 1 to ${MAX_DIRECT_STOPS} bus stop codes` });
+  try {
+    res.json({ buses: await lta.direct(from, to) });
+  } catch (err) {
+    console.error("smoke: direct buses failed:", err.message);
+    res.status(502).json({ error: "Couldn't load the routes right now" });
+  }
+});
+
 router.use("/alerts", require("./busAlerts"));
 
 // { disrupted, lines, messages }

@@ -180,6 +180,25 @@ async function route(no) {
   return directions.map((list) => list.map((s) => ({ ...s, name: names.get(s.code) ?? s.code })));
 }
 
+// Directions of buses that pass one of `from` and later one of `to`, without
+// changing: [{ no, end, on: [[code, position]], off: [[code, position]] }].
+// From memory, so it costs LTA nothing.
+async function direct(from, to) {
+  const { byNo } = await routes.all();
+  const [starts, goals] = [new Set(from), new Set(to)];
+  const found = [];
+  for (const [no, directions] of byNo) {
+    for (const stops of directions) {
+      const at = (codes) => stops.flatMap((s, i) => (codes.has(s.code) ? [[s.code, i]] : []));
+      const off = at(goals);
+      if (!off.length) continue;
+      const on = at(starts).filter(([, i]) => off.some(([, j]) => j > i));
+      if (on.length) found.push({ no, end: stops[stops.length - 1].code, on, off });
+    }
+  }
+  return found;
+}
+
 // The whole list for the app, which then finds and searches stops by itself.
 // Zipped once per list, not per request: { etag, gzip } of [[code, name, road, lat, lng]].
 let packed = { list: null };
@@ -335,4 +354,4 @@ function trains() {
   return promise;
 }
 
-module.exports = { configured, stopsNear, packedStops, route, arrivals, trains };
+module.exports = { configured, stopsNear, packedStops, route, direct, arrivals, trains };
