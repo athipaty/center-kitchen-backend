@@ -50,7 +50,7 @@ async function getAll(path) {
 // A list kept in memory and in MongoDB and refreshed daily, so it's there
 // straight after a restart and when LTA is down. `pack` and `unpack` turn it
 // into what is stored and back.
-function dailyList({ id, name, load, pack, unpack }) {
+function dailyList({ id, name, load, pack, unpack, ttlMs = LIST_TTL_MS }) {
   const stored = () => mongoose.connection.db.collection("smokebusstops");
   let cache = { until: 0, list: null };
   let refreshing = null;
@@ -59,7 +59,7 @@ function dailyList({ id, name, load, pack, unpack }) {
   const refresh = () =>
     (refreshing ??= load()
       .then(async (list) => {
-        cache = { until: Date.now() + LIST_TTL_MS, list };
+        cache = { until: Date.now() + ttlMs, list };
         await Promise.resolve()
           .then(() => stored().replaceOne({ _id: id }, { at: Date.now(), ...pack(list) }, { upsert: true }))
           .catch((err) => console.error(`smoke: couldn't store the ${name}:`, err.message));
@@ -79,7 +79,7 @@ function dailyList({ id, name, load, pack, unpack }) {
       .then((d) => d && { at: d.at, list: unpack(d) })
       .catch(() => null);
     if (doc?.list) {
-      cache = { until: doc.at + LIST_TTL_MS, list: doc.list };
+      cache = { until: doc.at + ttlMs, list: doc.list };
       return doc.list;
     }
     if (Date.now() < cache.until) throw new Error(`LTA ${name}: failed a moment ago`);
@@ -355,4 +355,4 @@ function trains() {
   return promise;
 }
 
-module.exports = { configured, stopsNear, packedStops, route, direct, arrivals, trains };
+module.exports = { get, dailyList, configured, stopsNear, packedStops, route, direct, arrivals, trains };

@@ -7,6 +7,7 @@ const rateLimit = require("express-rate-limit");
 const router = express.Router();
 const { gunzipSync } = require("zlib");
 const lta = require("./lta");
+const rail = require("./rail");
 
 const STOPS_RADIUS_M = 500;
 const STOPS_LIMIT = 10;
@@ -35,13 +36,15 @@ router.post("/stops", async (req, res) => {
 
 // Every stop, zipped, for the app to keep: [[code, name, road, lat, lng]]. The
 // phone then finds and searches stops without asking the server.
+function sendPacked(req, res, { etag, gzip }) {
+  res.set({ ETag: etag, "Cache-Control": "public, max-age=86400", Vary: "Accept-Encoding" });
+  if (req.headers["if-none-match"] === etag) return res.status(304).end();
+  if (!req.acceptsEncodings("gzip")) return res.type("json").send(gunzipSync(gzip));
+  res.set({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" }).end(gzip);
+}
 router.get("/stop-list", async (req, res) => {
   try {
-    const { etag, gzip } = await lta.packedStops();
-    res.set({ ETag: etag, "Cache-Control": "public, max-age=86400", Vary: "Accept-Encoding" });
-    if (req.headers["if-none-match"] === etag) return res.status(304).end();
-    if (!req.acceptsEncodings("gzip")) return res.type("json").send(gunzipSync(gzip));
-    res.set({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" }).end(gzip);
+    sendPacked(req, res, await lta.packedStops());
   } catch (err) {
     console.error("smoke: bus stop list failed:", err.message);
     res.status(502).json({ error: "Couldn't load bus stops right now" });
@@ -104,6 +107,22 @@ router.post("/direct", async (req, res) => {
 });
 
 router.use("/alerts", require("./busAlerts"));
+
+// MRT and LRT stations and timetable, zipped, for the app to keep (see rail.js).
+router.get("/rail/network", async (req, res) => {
+  try {
+    sendPacked(req, res, await rail.network());
+  } catch (err) {
+    console.error("smoke: train timetable failed:", err.message);
+    res.status(502).json({ error: "Couldn't load the train timetable right now" });
+  }
+});
+
+// { trains: { disrupted, lines, messages } | null, crowd: { EW13: "l" } | null, lifts: [["NE12", "Exit B"]] | null }
+router.get("/rail/status", async (_req, res) => {
+  res.set("Cache-Control", "public, max-age=60");
+  res.json(await rail.status());
+});
 
 // { disrupted, lines, messages }
 router.get("/trains", async (_req, res) => {
