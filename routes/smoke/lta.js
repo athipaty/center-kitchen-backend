@@ -167,7 +167,8 @@ const routes = dailyList({
       (await getAll("BusRoutes")).map((r) => [r.ServiceNo, Number(r.Direction), Number(r.StopSequence), r.BusStopCode, DAY_KEYS.map((d) => hhmm(r[`${d}_FirstBus`])), DAY_KEYS.map((d) => hhmm(r[`${d}_LastBus`]))])
     ),
   pack: ({ rows }) => ({ gzip: zlib.gzipSync(JSON.stringify(rows)) }),
-  unpack: (doc) => (doc.gzip ? indexRoutes(JSON.parse(zlib.gunzipSync(doc.gzip.buffer ?? doc.gzip))) : null),
+  // MongoDB gives a Binary, with the bytes in .buffer; a Buffer's own .buffer is a shared pool.
+  unpack: (doc) => (doc.gzip ? indexRoutes(JSON.parse(zlib.gunzipSync(Buffer.isBuffer(doc.gzip) ? doc.gzip : doc.gzip.buffer))) : null),
 });
 
 // Every stop of a bus number: [[{ code, name, first, last }]] per direction, or null.
