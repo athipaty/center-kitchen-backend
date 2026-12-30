@@ -194,7 +194,10 @@ if (GAME_ON) {
 }
 
 // --- Smoke Finder (Singapore "can I smoke here?" check; CORS is set up above) ---
-if (!GAME_ONLY) app.use('/api/smoke', smokeLimiter, require('./routes/smoke'));
+if (!GAME_ONLY) {
+  // Bus times have their own limit (routes/smoke/transport.js).
+  app.use('/api/smoke', (req, res, next) => (req.path.startsWith('/transport/') ? next() : smokeLimiter(req, res, next)), require('./routes/smoke'));
+}
 
 /* =====================
    DATABASE

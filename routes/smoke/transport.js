@@ -2,12 +2,18 @@
 // POST with a JSON body, so neither the position nor the stops someone uses
 // end up in request logs. Nothing here is stored.
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const router = express.Router();
+const { gunzipSync } = require("zlib");
 const lta = require("./lta");
 
 const STOPS_RADIUS_M = 500;
 const STOPS_LIMIT = 10;
-const MAX_ARRIVAL_STOPS = 5;
+const MAX_ARRIVAL_STOPS = 15; // 10 pinned buses and 5 open stops
+
+// Counted apart from the rest of the API, and generously: on mobile data many
+// phones share one address, and these answers come from memory.
+router.use(rateLimit({ windowMs: 60_000, max: 1500, standardHeaders: true, legacyHeaders: false, message: { error: "Too many requests — slow down" } }));
 
 router.use((_req, res, next) => {
   if (!lta.configured()) return res.status(503).json({ error: "Bus times are not set up yet", code: "not_configured" });
@@ -26,8 +32,23 @@ router.post("/stops", async (req, res) => {
   }
 });
 
-// {"stops":["09047"]} -> { now, arrivals: { "09047": [{ no, buses }] | null } }
-// null: that stop's times couldn't be loaded. `now` lets the app count down
+// Every stop, zipped, for the app to keep: [[code, name, road, lat, lng]]. The
+// phone then finds and searches stops without asking the server.
+router.get("/stop-list", async (req, res) => {
+  try {
+    const { etag, gzip } = await lta.packedStops();
+    res.set({ ETag: etag, "Cache-Control": "public, max-age=86400", Vary: "Accept-Encoding" });
+    if (req.headers["if-none-match"] === etag) return res.status(304).end();
+    if (!req.acceptsEncodings("gzip")) return res.type("json").send(gunzipSync(gzip));
+    res.set({ "Content-Type": "application/json; charset=utf-8", "Content-Encoding": "gzip" }).end(gzip);
+  } catch (err) {
+    console.error("smoke: bus stop list failed:", err.message);
+    res.status(502).json({ error: "Couldn't load bus stops right now" });
+  }
+});
+
+// {"stops":["09047"]} -> { now, arrivals: { "09047": [{ no, to, buses }] | null }, ages: { "09047": 4 } }
+// null: that stop's times couldn't be loaded. `ages`: seconds since LTA gave them. `now` lets the app count down
 // correctly on a phone whose clock is off.
 router.post("/arrivals", async (req, res) => {
   const codes = req.body?.stops;
@@ -43,7 +64,12 @@ router.post("/arrivals", async (req, res) => {
     )
   );
   if (results.every((r) => r === null)) return res.status(502).json({ error: "Couldn't load bus times right now" });
-  res.json({ now: new Date().toISOString(), arrivals: Object.fromEntries(codes.map((c, i) => [c, results[i]])) });
+  const now = Date.now();
+  res.json({
+    now: new Date(now).toISOString(),
+    arrivals: Object.fromEntries(codes.map((c, i) => [c, results[i]?.services ?? null])),
+    ages: Object.fromEntries(codes.flatMap((c, i) => (results[i] ? [[c, Math.round((now - results[i].at) / 1000)]] : []))),
+  });
 });
 
 // { disrupted, lines, messages }
