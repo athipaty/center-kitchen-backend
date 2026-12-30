@@ -4,6 +4,7 @@ const axios = require("axios");
 const mongoose = require("mongoose");
 const SmokeZone = require("../../models/smoke/SmokeZone");
 const SmokeDsa = require("../../models/smoke/SmokeDsa");
+const lta = require("./lta");
 
 // The engine is the smoke-finder package (ESM, installed from GitHub), so it's
 // loaded with a dynamic import. It only ever sees the zones near one point.
@@ -75,10 +76,40 @@ const dsasNear = (lat, lng, metres, limit = 0) =>
     .select("-_id -location")
     .lean();
 
-const zonesNear = (lat, lng, metres) =>
+const mapZonesNear = (lat, lng, metres) =>
   SmokeZone.find({ area: { $geoIntersects: { $geometry: boxAround(lat, lng, metres) } } })
     .select("-_id -area")
     .lean();
+
+// OpenStreetMap misses some bus stops and has others 20 m or more from where LTA
+// puts them. Add a no-smoking zone at every LTA stop that isn't already inside
+// one, so both positions count. Without LTA's list, the map data stands alone.
+const BUS_STOP_RADIUS_M = 7; // pointRadiusM and bufferM of bus_stop in smoke-finder's rules.js
+const BUS_STOP_BUFFER_M = 5;
+async function ltaStopZones(lat, lng, metres, zones) {
+  if (!lta.configured()) return [];
+  try {
+    // Out to the corners of the box that the map zones come from
+    const [stops, { project, zoneDistance }] = await Promise.all([lta.stopsNear(lat, lng, metres * Math.SQRT2 + 20), loadEngine()]);
+    const known = zones.filter((z) => z.rule === "bus_stop");
+    const added = [];
+    for (const s of stops) {
+      const [x, y] = project(s.lat, s.lng);
+      if (known.some((z) => zoneDistance(x, y, z) <= BUS_STOP_BUFFER_M)) continue;
+      const r = BUS_STOP_RADIUS_M;
+      added.push({ rule: "bus_stop", kind: "circle", name: s.name, osm: null, x, y, r, bbox: [x - r, y - r, x + r, y + r] });
+    }
+    return added;
+  } catch (err) {
+    console.error("smoke: checking without LTA's bus stops:", err.message);
+    return [];
+  }
+}
+
+async function zonesNear(lat, lng, metres) {
+  const zones = await mapZonesNear(lat, lng, metres);
+  return [...zones, ...(await ltaStopZones(lat, lng, metres, zones))];
+}
 
 // Runs the F1 check at a point, loading only the zones it needs.
 async function checkPoint({ lat, lng, accuracyM = 0, meta, engine }) {

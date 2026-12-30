@@ -1,11 +1,13 @@
 // LTA DataMall: bus stops, live bus arrivals and train disruptions for Smoke Finder.
 // Needs LTA_ACCOUNT_KEY (free: https://datamall.lta.gov.sg, "Request for API Access").
+const mongoose = require("mongoose");
+
 const API = "https://datamall2.mytransport.sg/ltaodataservice";
 const PAGE = 500; // DataMall returns lists 500 at a time
 const PAGES_AT_ONCE = 4;
 const MAX_PAGES = 40; // about 5,200 stops today; a stop for a runaway loop
 const STOPS_TTL_MS = 24 * 3_600_000;
-const STOPS_RETRY_MS = 10 * 60_000; // with an old list in hand, how often to retry a failed refresh
+const STOPS_RETRY_MS = 60_000; // wait this long after a failed refresh
 const ARRIVALS_TTL_MS = 15_000; // LTA refreshes about every 20 seconds
 const ARRIVALS_CACHE_MAX = 1000;
 const TRAINS_TTL_MS = 60_000;
@@ -22,9 +24,14 @@ async function get(path, params = {}) {
   return res.json();
 }
 
-// ---- Bus stops: the whole list, kept in memory and refreshed daily ----
+// ---- Bus stops ----
+// The whole list is kept in memory and in MongoDB, and refreshed daily. Smoking
+// checks use it too, so it must be there straight after a restart and when LTA
+// is down: an answer must not change just because the list couldn't be loaded.
+const stored = () => mongoose.connection.db.collection("smokebusstops");
 let stopsCache = { until: 0, list: null };
-let stopsPromise = null;
+let refreshing = null;
+let starting = null;
 
 async function loadStops() {
   const list = [];
@@ -46,27 +53,46 @@ async function loadStops() {
   return list;
 }
 
-async function allStops() {
-  if (stopsCache.list && Date.now() < stopsCache.until) return stopsCache.list;
-  stopsPromise ??= loadStops()
-    .then((list) => {
+const refreshStops = () =>
+  (refreshing ??= loadStops()
+    .then(async (list) => {
       stopsCache = { until: Date.now() + STOPS_TTL_MS, list };
+      await stored()
+        .replaceOne({ _id: "current" }, { at: Date.now(), list }, { upsert: true })
+        .catch((err) => console.error("smoke: couldn't store the bus stop list:", err.message));
       return list;
     })
     .catch((err) => {
-      if (!stopsCache.list) throw err;
-      console.error("smoke: keeping the old bus stop list:", err.message);
       stopsCache.until = Date.now() + STOPS_RETRY_MS;
-      return stopsCache.list;
+      throw err;
     })
     .finally(() => {
-      stopsPromise = null;
-    });
-  return stopsPromise;
+      refreshing = null;
+    }));
+
+async function firstStops() {
+  const doc = await stored().findOne({ _id: "current" }).catch(() => null);
+  if (doc?.list?.length) {
+    stopsCache = { until: doc.at + STOPS_TTL_MS, list: doc.list };
+    return doc.list;
+  }
+  if (Date.now() < stopsCache.until) throw new Error("LTA BusStops: failed a moment ago");
+  return refreshStops();
+}
+
+async function allStops() {
+  if (!stopsCache.list) {
+    return (starting ??= firstStops().finally(() => {
+      starting = null;
+    }));
+  }
+  // Old list: answer from it now, and fetch the new one in the background.
+  if (Date.now() >= stopsCache.until) refreshStops().catch((err) => console.error("smoke: keeping the old bus stop list:", err.message));
+  return stopsCache.list;
 }
 
 // Nearest first: [{ code, name, road, lat, lng, distanceM }]
-async function stopsNear(lat, lng, metres, limit) {
+async function stopsNear(lat, lng, metres, limit = Infinity) {
   const kx = 111320 * Math.cos((lat * Math.PI) / 180);
   return (await allStops())
     .map((s) => ({ ...s, distanceM: Math.round(Math.hypot((s.lng - lng) * kx, (s.lat - lat) * 110574)) }))
