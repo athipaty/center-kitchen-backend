@@ -1,21 +1,21 @@
 // Embervale player fights (duels, the ranked arena, the open arena (brawl.js), guild war): the server decides which hits count.
 // A game that knows this path sends each hit on another player here ("pvpHit") instead of straight to that
 // player. The server checks that the two really are fighting (a duel both agreed to, opposite teams in a started
-// arena match, rival guilds in Emberkeep during a war), that they stand in the same region within reach (from the
+// arena match, rival guilds on any floor of Emberkeep during a war), that they stand in the same region within reach (from the
 // positions it already relays), that the attacker isn't hitting faster than any attack can, and caps the damage for
 // the attacker's level. Only then is the hit passed on ("pvpHurt"); the hurt player's game takes off their DEF as
 // before. Old games keep the direct way; the game only uses this path when the server says "pvpReady".
 // Every handler is wrapped so a bad message only fails that socket.
 const { matchOf } = require("./arena");
-const { _gw } = require("./guildwar");
+const { _gw, warZone } = require("./guildwar");
 const { brawlIn } = require("./brawl");
+const { noteHit } = require("./warstats");
 
 const REACH = 520;           // px: a little more than the games' own 450, as positions here are a moment old
 const HITS_PER_SEC = 14;     // per target: multi-hit skills land several hits at once; nobody honest sends more than this at one player
 const HITS_TOTAL_PER_SEC = 140; // all targets together: an area skill in a 10-20 player brawl hits everyone at once (a 10-player
                                 // test lost 10-20% of hits under the old single 14/s limit); this still stops a flood
 const KINDS = { hit: "duel", ah: "arena", gh: "gw", fa: "brawl" };
-const KEEP_ZONE = "keep";
 
 const fin = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -35,7 +35,7 @@ function fighting(kind, a, t, msg, ns) {
   if (kind === "gw") {
     if (!_gw.wars.has(roomOf(a)) || roomOf(a) !== roomOf(t)) return false;
     const ga = a.data.guild, gt = t.data.guild;
-    return !!(ga && gt && ga.id !== gt.id && a.data.presence?.z === KEEP_ZONE && t.data.presence?.z === KEEP_ZONE);
+    return !!(ga && gt && ga.id !== gt.id && warZone(a.data.presence?.z) && a.data.presence.z === t.data.presence?.z);
   }
   return false;
 }
@@ -75,6 +75,7 @@ function attachPvp(socket, ns) {
     const d = clamp(Math.round(fin(msg.d)), 0, Math.round(cap));
     if (!(d > 0)) return refuse();
     socket.data.pvpStats.ok++;
+    if (kind === "gw") noteHit(socket, t);
     const out = { from: socket.id, k: msg.k, d, c: msg.c ? 1 : 0 };
     if (kind === "arena") out.m = String(msg.m || "").slice(0, 16);
     if (msg.t === "p" || msg.t === "g") out.t = msg.t; // physical or spell (game v2.2.1: Windveil and Stone Ward block only physical hits)

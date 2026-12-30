@@ -10,6 +10,7 @@ const rateLimit = require("express-rate-limit");
 const EmberTester = require("../../models/embervale/EmberTester");
 const { verifyEmbervaleToken, requireEmbervaleAuth } = require("../../utils/embervaleAuth");
 const { isAdminName } = require("./mod");
+const { newTester } = require("./notify");
 
 const router = express.Router();
 const MAX = 1000;
@@ -31,6 +32,7 @@ router.post("/testers", signLimiter, async (req, res) => {
     if (!have && (await EmberTester.estimatedDocumentCount()) >= MAX) return res.status(409).json({ error: "The tester list is full. Thank you!" });
     await EmberTester.updateOne({ email }, { $set: { name, user: whoAmI(req) || "" }, $setOnInsert: { email, at: new Date() } }, { upsert: true });
     res.json({ ok: true, again: !!have });
+    if (!have) EmberTester.countDocuments().then((n) => newTester(n)).catch(() => {}); // tell the owner's phone (a number only)
   } catch { res.status(500).json({ error: "Could not sign you up" }); }
 });
 

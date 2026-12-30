@@ -154,7 +154,7 @@ function attachTrade(socket, ns) {
     const all = [...items.values()].map((it) => (it.stack ? { ...it.e, n: it.n } : it.e));
     if (!(await heroHolds(acctOf(socket), slot, all))) return error(socket, "Those items are not in your saved hero yet. Try again in a moment.");
     if (busy(socket)) return;
-    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items, slot, user: acctOf(socket) });
+    shops.set(socket.id, { title: clean(msg.title, 30) || `${nameOf(socket)}'s shop`, items, slot, user: acctOf(socket), next: k });
     socket.emit("vendOpened", { keys: [...items.keys()] });
   });
   on("vendClose", () => { shops.delete(socket.id); socket.emit("vendClosed", { reason: "" }); });
@@ -163,10 +163,56 @@ function attachTrade(socket, ns) {
     return shop && { peer: sid, title: shop.title, seller: nameOf(ns.sockets.get(sid)),
       items: [...shop.items.values()].map((it) => ({ k: it.k, e: it.stack ? { ...it.e, n: it.n } : it.e, price: it.price })) };
   };
+  // which prices this buyer has seen: if the owner changed the shop since, a buy shows the new list instead of charging
+  const showList = (sid) => { socket.data.vendSeen = { sid, v: shops.get(sid)?.edited || 0 }; socket.emit("vendList", listOf(sid)); };
   on("vendView", (msg) => {
     const seller = ns.sockets.get(String(msg.peer));
     if (!seller || !shops.has(seller.id) || seller.data.channel !== socket.data.channel) return error(socket, "That shop is closed.");
-    socket.emit("vendList", listOf(seller.id));
+    showList(seller.id);
+  });
+  // the owner changes an open shop: a new price, or how many are left on sale (0 takes it off)
+  on("vendEdit", async (msg) => {
+    const shop = shops.get(socket.id), k = int(msg.k, 1e6), it = shop?.items.get(k);
+    const fail = (text) => { error(socket, text); socket.emit("vendEdited", { k, ok: false }); };
+    if (!it) return fail("That item is no longer on sale.");
+    if (it.busy) return fail("Someone is buying that right now. Try again in a moment.");
+    const price = int(msg.price, MAX_GOLD), n = it.stack ? int(msg.n, 30000) : Math.min(1, int(msg.n, 1));
+    if (n > 0 && price < 1) return fail("Set a price of at least 1 gold.");
+    if (n > it.n) { // more than before: the saved hero must really have them, with everything else on sale
+      it.busy = true;
+      try {
+        const all = [...shop.items.values()].map((x) => (x.stack ? { ...x.e, n: x === it ? n : x.n } : x.e));
+        if (!(await heroHolds(shop.user, shop.slot, all))) return fail("Those items are not in your saved hero yet. Try again in a moment.");
+      } finally { it.busy = false; }
+      if (shops.get(socket.id) !== shop) return socket.emit("vendEdited", { k, ok: false });
+    }
+    if (n > 0) { it.n = n; it.price = price; } else shop.items.delete(k);
+    shop.edited = (shop.edited || 0) + 1;
+    socket.emit("vendEdited", { k, ok: true, n, price });
+    if (!shop.items.size) { shops.delete(socket.id); socket.emit("vendClosed", { reason: "" }); }
+  });
+  // one more thing on sale while the shop stays open; the saved hero must have it besides everything already on sale
+  on("vendAdd", async (msg) => {
+    const shop = shops.get(socket.id), e = entry(msg.e), price = int(msg.price, MAX_GOLD);
+    const fail = (text) => { error(socket, text); socket.emit("vendAdded", { ok: false }); };
+    if (!shop) return fail("That shop is closed.");
+    if (!e || price < 1) return fail("Set a price of at least 1 gold.");
+    if (shop.adding) return fail("Try again in a moment.");
+    if (shop.items.size >= MAX_SHOP) return fail(`A shop holds ${MAX_SHOP} things at most.`);
+    const stack = e.n !== undefined, n = e.n || 1;
+    shop.adding = true;
+    try {
+      const all = [...shop.items.values()].map((x) => (x.stack ? { ...x.e, n: x.n } : x.e));
+      if (!(await heroHolds(shop.user, shop.slot, [...all, e]))) return fail("Those items are not in your saved hero yet. Try again in a moment.");
+    } finally { shop.adding = false; }
+    if (shops.get(socket.id) !== shop) return socket.emit("vendAdded", { ok: false });
+    const k = ++shop.next, it = { ...e }; delete it.n;
+    shop.items.set(k, { k, e: it, n, price, stack });
+    socket.emit("vendAdded", { ok: true, k, n, price });
+  });
+  on("vendTitle", (msg) => { // a new name on the sign, while the shop stays open
+    const shop = shops.get(socket.id), title = clean(msg.title, 30);
+    if (shop && title) shop.title = title;
   });
   // the buyer pays from their saved gold, the item leaves the seller's saved hero, then each gets the other's part
   on("vendBuy", async (msg) => {
@@ -176,6 +222,8 @@ function attachTrade(socket, ns) {
     const slot = slotIn(msg.slot);
     if (slot < 0) return error(socket, "Please reload the game to buy from shops.");
     if (!near(socket, seller)) return error(socket, `Walk up to ${nameOf(seller)}'s shop to buy.`);
+    const seen = socket.data.vendSeen;
+    if (shop.edited && !(seen && seen.sid === seller.id && seen.v === shop.edited)) { showList(seller.id); return error(socket, "The seller just changed the shop. Check the price and buy again."); }
     const it = shop.items.get(int(msg.k, 1e6));
     if (!it || it.busy) return error(socket, "That item has just been sold.");
     const n = Math.max(1, Math.min(it.n, int(msg.n, 30000) || 1)), gold = it.price * n, e = it.stack ? { ...it.e, n } : it.e;
@@ -200,7 +248,8 @@ function attachTrade(socket, ns) {
     seller.emit("vendSold", { k: it.k, n, gold, buyer: nameOf(socket), e });
     socket.emit("vendBought", { e, n, gold, seller: nameOf(seller) });
     if (!shop.items.size) { shops.delete(seller.id); seller.emit("vendClosed", { reason: "Your shop sold out." }); socket.emit("vendList", null); }
-    else socket.emit("vendList", listOf(seller.id));
+    else if ((shop.edited || 0) === (seen ? seen.v : 0)) showList(seller.id);
+    else socket.emit("vendList", listOf(seller.id)); // changed during this sale: the next buy asks to look again
   });
 
   socket.on("disconnect", () => {

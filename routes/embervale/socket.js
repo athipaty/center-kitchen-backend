@@ -14,14 +14,17 @@ const { attachMarket } = require("./market");
 const { attachGuild } = require("./guild");
 const { attachMod, loadModeration, filterPresenceChat } = require("./mod");
 const { attachArena } = require("./arena");
-const { startGuildWar, attachGuildWar, attachGuildWarAdmin } = require("./guildwar");
+const { startGuildWar, attachGuildWar, attachGuildWarAdmin, warMonster, warOn } = require("./guildwar");
 const { attachErrors } = require("./errors");
 const { attachJourney } = require("./journey");
+const { attachPlay } = require("./playday");
 const { attachPvp } = require("./pvp");
 const { attachBrawl } = require("./brawl");
+const { attachSpire, startSpire, spireHits } = require("./spire");
+const { attachSiege, startSiege } = require("./siege");
 const { attachVoice } = require("./voice");
 const { startMonitor, attachMonitor, fullHouse } = require("./monitor");
-const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta } = require("./netpack");
+const { MOB_FULL_MS, MOB_IDLE_MS, mobDelta, mobSplit } = require("./netpack");
 const { BOT_IDS } = require("./worldbots"); // (game v2.3.309) helper bots: marked, and not counted as players
 
 const CHANNEL_CAP = 40;
@@ -139,6 +142,7 @@ const bosses = new Map(); // channel key -> { next, active: { b, z, until, key }
    here by region and monster slot in real time, and a region made again starts with that boss still down until its
    own respawn time has passed. */
 const bossDown = new Map(); // region key -> Map(monster slot -> Date.now() when it comes back)
+let warNs = null; // the game's namespace, for the guild war's merit points
 function ensureSim(key, zone) {
   let s = sims.get(key);
   if (!s && hasSim(zone)) {
@@ -151,7 +155,8 @@ function ensureSim(key, zone) {
     }
     const kill0 = sim.kill.bind(sim);
     sim.kill = (m) => {
-      const r = kill0(m);
+      const dmg = m && m.dmg, r = kill0(m); // kill0 starts a new damage list
+      try { if (warNs) warMonster(warNs, key, zone, m, dmg); } catch { /* ignore */ }
       try {
         if (m && m.d && m.d.boss && !m.world && Number.isInteger(m.idx) && m.idx < sim.base) {
           if (!bossDown.has(key)) bossDown.set(key, new Map());
@@ -231,10 +236,10 @@ function bossTick(ns, nowMs) {
 function sendMobs(ns, key, s, force) {
   const now = Date.now(), wb = s.sim.bossState(), snap = s.sim.snapshot(), evs = s.sim.evs;
   const lastEv = evs.length ? evs[evs.length - 1].i : 0, wbKey = wb ? JSON.stringify(wb) : "";
-  const hidden = []; let allDelta = true, allEvNew = true;
+  const hidden = []; let allDelta = true, allEvNew = true, allMove = true;
   for (const sid of ns.adapter.rooms.get(key) || []) {
     const so = ns.sockets.get(sid); if (!so) continue;
-    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else { if (!so.data.mobDelta) allDelta = false; if (!so.data.evNew) allEvNew = false; }
+    if (so.data.presence && so.data.presence.hd) hidden.push(sid); else { if (!so.data.mobDelta) allDelta = false; if (!so.data.evNew) allEvNew = false; if (!so.data.mobMove) allMove = false; }
   }
   const md = !force && !s.forceFull && allDelta && s.lastSnap && now - (s.fullAt || 0) < MOB_FULL_MS ? mobDelta(s.lastSnap, snap) : null;
   let msg;
@@ -243,7 +248,8 @@ function sendMobs(ns, key, s, force) {
     if (!md.length && lastEv === s.lastEv && wbKey === s.lastWb && now - (s.sentAt || 0) < MOB_IDLE_MS) return;
     // (game v2.3.128, dz:2) only the events since the last message (en:1), not the last 32 again each time
     const ev = lastEv === s.lastEv ? null : allEvNew ? evs.filter((e) => e.i > (s.lastEv || 0)) : evs;
-    msg = { z: s.zone, md, ...(ev ? { ev } : {}), ...(ev && allEvNew ? { en: 1 } : {}), ...(wb ? { wb } : {}) };
+    const sp = allMove ? mobSplit(s.lastSnap, md) : null;
+    msg = { z: s.zone, md: sp ? sp.md : md, ...(sp && sp.mm.length ? { mm: sp.mm } : {}), ...(ev ? { ev } : {}), ...(ev && allEvNew ? { en: 1 } : {}), ...(wb ? { wb } : {}) };
   }
   s.sentAt = now; s.lastSnap = snap; s.lastEv = lastEv; s.lastWb = wbKey;
   (hidden.length ? ns.to(key).except(hidden) : ns.to(key)).emit("mobs", msg);
@@ -279,6 +285,7 @@ function attachEmbervale(io) {
           s.idle += TICK_MS; if (s.idle > 60_000) sims.delete(key); continue;
         }
         s.idle = 0;
+        if (warOn(key) !== !!s.sim.war) { s.sim.setWar(!s.sim.war); s.forceFull = true; }
         s.sim.tick(TICK_MS / 1000, players);
         sendMobs(ns, key, s);
       } catch (err) {
@@ -288,7 +295,9 @@ function attachEmbervale(io) {
   }, TICK_MS).unref();
   setInterval(() => { try { flushPeers(ns); } catch { /* never let a bad batch stop the others */ } }, PEER_FLUSH_MS).unref();
   setInterval(() => { try { bossTick(ns, Date.now()); } catch { /* never let the boss timer break the game */ } }, 1000).unref();
-  startGuildWar(ns); // the evening guild war over Emberkeep
+  warNs = ns; startGuildWar(ns); // the evening guild war over Emberkeep
+  startSiege(ns, sims, channels); // monsters attack Hearthvale three times a day
+  startSpire(ns); // the Sigil Spire: private challenge rooms
   startMonitor(io, ns); // server health for the admin window, and the full-house limit
 
   // Logging in is optional: guests can play too (their progress stays on their device).
@@ -319,10 +328,13 @@ function attachEmbervale(io) {
     attachGuildWar(socket, ns); // Emberkeep guild war: owner, schedule
     attachGuildWarAdmin(socket, ns);
     attachBrawl(socket, ns);  // the open arena: no queue, up to 20 fighters
+    attachSpire(socket, ns);  // the Sigil Spire (challenge tower)
+    attachSiege(socket);      // the invasion of Hearthvale
     attachVoice(socket, ns);  // party voice chat: passes the connection setup between party members
     attachPvp(socket, ns);    // player fights: the server checks every hit on another player
     attachErrors(socket);     // admin window: players' script errors
     attachJourney(socket);    // admin window: new players' first days
+    attachPlay(socket);       // admin window: who comes back, what gets used, speed
     const peerInfo = (pres) => ({ peer: socket.id, presence: pres === undefined ? socket.data.presence || null : pres, guest: !socket.data.username, guild: socket.data.guild ? { n: socket.data.guild.name, e: socket.data.guild.emblem } : null });
     // slim copies for the rest of the channel: at once when what they show changes, else at most once a second
     let farAt = 0, farTimer = null, farLast = "";
@@ -415,6 +427,7 @@ function attachEmbervale(io) {
           if (Object.keys(presence).length > MAX_PRESENCE_KEYS) { socket.data.presence = null; return; }
         } else { presence = msg; socket.data.presence = presence; socket.data.dirty = true; }
         socket.data.mobDelta = presence.dz === 1 || presence.dz === 2;
+        socket.data.mobMove = presence.dm === 1; // takes small moves (mm, netpack.js)
         socket.data.evNew = presence.dz === 2; // takes monster events once each (en:1)
         if (wasHidden && !presence.hd && socket.data.zoneRoom) { const sb = sims.get(socket.data.zoneRoom); if (sb) sb.forceFull = true; }
 
@@ -424,7 +437,7 @@ function attachEmbervale(io) {
         if (moved) {
           // the region's presence room: full updates flow between everyone in it
           if (socket.data.presRoom) socket.leave(socket.data.presRoom);
-          socket.data.presRoom = zone ? `${socket.data.channel}@${zone}` : null;
+          socket.data.presRoom = zone && zone !== "spire" ? `${socket.data.channel}@${zone}` : null;
           if (socket.data.presRoom) {
             socket.join(socket.data.presRoom);
             // catch up on everyone already here (they may be standing still and sending nothing)
@@ -439,10 +452,11 @@ function attachEmbervale(io) {
         if (moved) {
           if (socket.data.zoneRoom) socket.leave(socket.data.zoneRoom);
           socket.data.zone = zone;
-          socket.data.zoneRoom = zone && hasSim(zone) ? `${socket.data.channel}|${zone}` : null;
+          socket.data.zoneRoom = zone && (hasSim(zone) || zone === "siege") ? `${socket.data.channel}|${zone}` : null;
           socket.data.hxSeen = 0;
           if (socket.data.zoneRoom) { socket.join(socket.data.zoneRoom); const sa = ensureSim(socket.data.zoneRoom, zone); if (sa) sa.forceFull = true; }
         }
+        if (zone === "spire") spireHits(ns, socket, presence, msg);
         // hits this player reports on the server's monsters
         const s = socket.data.zoneRoom && sims.get(socket.data.zoneRoom);
         if (s && Array.isArray(msg.hx)) { // new hits come with a change of hx

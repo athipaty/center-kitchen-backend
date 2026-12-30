@@ -15,4 +15,17 @@ function mobDelta(prev, next) {
   return out;
 }
 
-module.exports = { MOB_FULL_MS, MOB_IDLE_MS, mobDelta };
+// (game v2.3.703, dm:1) most changes are a monster strolling a few pixels: those go as three small numbers in one flat
+// list, [index, moved x, moved y, ...], about a third of the size; everything else stays in md. Messages arrive in order
+// and a full list follows within MOB_FULL_MS.
+function mobSplit(prev, md) {
+  const rest = [], mm = [];
+  for (const e of md) {
+    const a = prev[e[0]];
+    if (a && a.length === 4 && e.length === 5 && a[2] === e[3] && a[3] === e[4]) mm.push(e[0], e[1] - a[0], e[2] - a[1]);
+    else rest.push(e);
+  }
+  return { md: rest, mm };
+}
+
+module.exports = { MOB_FULL_MS, MOB_IDLE_MS, mobDelta, mobSplit };

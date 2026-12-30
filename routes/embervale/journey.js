@@ -88,9 +88,43 @@ const top = (m, n = 8) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 
 const inc = (m, k) => { if (k !== undefined && k !== null && k !== "") m.set(k, (m.get(k) || 0) + 1); };
 const median = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
+// (game v2.3.667) one person, two rows: a link tapped in Facebook or Messenger opens in that app's own small browser, and
+// the player then moves to Chrome or Safari, which counts as a second new device. From v2.3.667 the "Open in browser"
+// button carries the id along; this pairs the rest (older rows, or opened from the app's own menu): a chat-app row that
+// never started a hero, and a browser row on the same kind of device first seen from 1 minute before to 10 minutes after.
+// Each row pairs once, nearest in time first. It is a guess: the report says how many were paired.
+const PAIR_BEFORE = 60e3, PAIR_AFTER = 10 * 60e3;
+function sameDevice(a, b) {
+  if (!a.os || a.os !== b.os || !a.w || !b.w) return false;
+  for (const k of ["mem", "cores"]) if (a[k] && b[k] && a[k] !== b[k]) return false;
+  return a.w === b.w || a.w === b.h || a.h === b.w; // the last two: turned sideways in between
+}
+function pairRows(rows) {
+  const at = (r) => new Date(r.first).getTime(), started = (r) => (r.flags || []).includes("start");
+  const inapp = rows.filter((r) => r.dev && r.dev.br === "In-app" && !started(r));
+  const brow = rows.filter((r) => r.dev && r.dev.br && r.dev.br !== "In-app").sort((a, b) => at(a) - at(b));
+  const times = brow.map(at), pairs = [];
+  for (const a of inapp) {
+    const t0 = at(a);
+    let lo = 0, hi = times.length; // the first browser row in the window (rows can be thousands)
+    while (lo < hi) { const m = (lo + hi) >> 1; if (times[m] < t0 - PAIR_BEFORE) lo = m + 1; else hi = m; }
+    for (let i = lo; i < brow.length && times[i] <= t0 + PAIR_AFTER; i++) if (sameDevice(a.dev, brow[i].dev)) pairs.push([Math.abs(times[i] - t0), a, brow[i]]);
+  }
+  pairs.sort((x, y) => x[0] - y[0]);
+  const gone = new Set(), used = new Map();
+  for (const [, a, b] of pairs) if (!gone.has(a) && !used.has(b)) { gone.add(a); used.set(b, a); }
+  const out = rows.filter((r) => !gone.has(r)).map((r) => {
+    const a = used.get(r);
+    return a ? { ...r, first: at(a) < at(r) ? a.first : r.first, flags: [...new Set([...(r.flags || []), ...(a.flags || []).filter((f) => f === "title")])], paired: 1 } : r;
+  });
+  // a returning player's browser row is left out of the report, and so is the chat-app row that led to it
+  return { rows: out.filter((r) => !r.old), paired: [...used.keys()].filter((r) => !r.old).length };
+}
+
 async function report(days) {
   const since = new Date(Date.now() - days * 86400e3);
-  const rows = await EmberJourney.find({ first: { $gte: since }, old: { $ne: true } }, { steps: 0 }).sort({ first: -1 }).limit(5000).lean();
+  const found = await EmberJourney.find({ first: { $gte: since } }, { steps: 0 }).sort({ first: -1 }).limit(5000).lean();
+  const { rows, paired } = pairRows(found);
   const n = rows.length, funnel = FUNNEL.map(([k, label]) => ({ k, label, c: k === "all" ? n : rows.filter((r) => (r.flags || []).includes(k)).length }));
   // who left: no visit in the last 30 minutes and never came back; grouped by the furthest step they reached
   const cut = Date.now() - 30 * 60000, gone = rows.filter((r) => new Date(r.last).getTime() < cut && !(r.flags || []).includes("back"));
@@ -112,9 +146,9 @@ async function report(days) {
     if (r.loadMs) loads.push(r.loadMs); if (r.play) plays.push(r.play);
   }
   const recent = rows.slice(0, 60).map((r) => ({ jid: r.jid, first: r.first, last: r.last, visits: r.visits, play: r.play, lv: r.lv, cls: r.cls, zone: r.zone, kills: r.kills, deaths: r.deaths, errs: r.errs,
-    mood: r.mood, reasons: r.reasons, dev: r.dev, q: r.q, flags: r.flags }));
+    mood: r.mood, reasons: r.reasons, dev: r.dev, q: r.q, flags: r.flags, paired: r.paired }));
   return {
-    days, n, funnel, gone: gone.length,
+    days, n, paired, funnel, gone: gone.length,
     stopAt: top(stopAt, 12), zones: top(zone), panels: top(panel), lastKeys: top(lastK, 10), why: top(why), quests: top(quest, 6),
     signs: { titleQuit, deadQuit, lagQuit, netQuit, idleQuit, errQuit },
     mood: top(mood), reasons: top(reason), dev: top(dev), os: top(os), app: top(app),
@@ -143,4 +177,4 @@ function attachJourney(socket) {
   socket.on("pubJourney", (msg, ack) => handle(msg, ack, true));
 }
 
-module.exports = { journeyRouter: router, attachJourney, report };
+module.exports = { journeyRouter: router, attachJourney, report, pairRows };
