@@ -266,7 +266,8 @@ function toBus(bus, stop) {
     live,
     load: bus.Load || null,
     ...(m != null && { m }),
-    ...(bus.Type === "DD" && { dd: true }),
+    ...(["SD", "DD", "BD"].includes(bus.Type) && { type: bus.Type }), // single deck, double deck, bendy
+    ...(bus.Type === "DD" && { dd: true }), // for apps from before `type`
   };
 }
 
@@ -297,7 +298,7 @@ async function fetchArrivals(code) {
 }
 
 // Every number that stops here, also those with nothing coming (no `buses`).
-// { at, services: [{ no, to, first?, last?, buses: [{ at, live, load, m?, dd? }] }] }, in
+// { at, services: [{ no, to, first?, last?, buses: [{ at, live, load, m?, type?, dd? }] }] }, in
 // bus number order; the outer `at` is when LTA gave the answer. When LTA fails,
 // the last answer is used for up to 3 minutes: its times still count down.
 async function arrivals(code) {
