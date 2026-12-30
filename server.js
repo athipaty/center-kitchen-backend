@@ -218,6 +218,7 @@ mongoose
     // require("./jobs/groceryPriceCheck").start();
     require("./jobs/abtContactCleanup").start();
     require("./jobs/smokeAlerts").start();
+    require("./routes/smoke/busAlerts").start();
     require("./jobs/smokeDigest").start();
     require("./jobs/smokeBackup").start();
     // fbPostScraper's daily cron disabled — confirmed dead end: ScraperAPI itself refuses

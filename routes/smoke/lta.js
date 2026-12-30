@@ -7,9 +7,9 @@ const mongoose = require("mongoose");
 const API = "https://datamall2.mytransport.sg/ltaodataservice";
 const PAGE = 500; // DataMall returns lists 500 at a time
 const PAGES_AT_ONCE = 4;
-const MAX_PAGES = 40; // about 5,200 stops today; a stop for a runaway loop
-const STOPS_TTL_MS = 24 * 3_600_000;
-const STOPS_RETRY_MS = 60_000; // wait this long after a failed refresh
+const MAX_PAGES = 120; // about 5,200 stops and 26,000 route rows today; a stop for a runaway loop
+const LIST_TTL_MS = 24 * 3_600_000;
+const LIST_RETRY_MS = 60_000; // wait this long after a failed refresh
 const ARRIVALS_TTL_MS = 20_000; // LTA refreshes about every 20 seconds
 const ARRIVALS_SLOW_TTL_MS = 60_000; // once most of the day's calls are used
 const ARRIVALS_KEEP_MS = 180_000; // how old an answer may be when LTA fails
@@ -33,71 +33,150 @@ async function get(path, params = {}, timeoutMs = 10_000) {
   return res.json();
 }
 
-// ---- Bus stops ----
-// The whole list is kept in memory and in MongoDB, and refreshed daily. Smoking
-// checks use it too, so it must be there straight after a restart and when LTA
-// is down: an answer must not change just because the list couldn't be loaded.
-const stored = () => mongoose.connection.db.collection("smokebusstops");
-let stopsCache = { until: 0, list: null };
-let refreshing = null;
-let starting = null;
-
-async function loadStops() {
-  const list = [];
+async function getAll(path) {
+  const rows = [];
   for (let page = 0; page < MAX_PAGES; page += PAGES_AT_ONCE) {
-    const bodies = await Promise.all(
-      Array.from({ length: PAGES_AT_ONCE }, (_, i) => get("BusStops", { $skip: String((page + i) * PAGE) }))
-    );
+    const bodies = await Promise.all(Array.from({ length: PAGES_AT_ONCE }, (_, i) => get(path, { $skip: String((page + i) * PAGE) })));
     for (const { value } of bodies) {
-      if (!Array.isArray(value)) throw new Error("LTA BusStops: unexpected answer");
-      for (const s of value) {
-        const lat = Number(s.Latitude);
-        const lng = Number(s.Longitude);
-        if (lat && lng) list.push({ code: s.BusStopCode, name: s.Description, road: s.RoadName, lat, lng });
-      }
+      if (!Array.isArray(value)) throw new Error(`LTA ${path}: unexpected answer`);
+      rows.push(...value);
     }
     if (bodies.some((b) => b.value.length < PAGE)) break;
   }
-  if (!list.length) throw new Error("LTA BusStops: empty list");
-  return list;
+  if (!rows.length) throw new Error(`LTA ${path}: empty list`);
+  return rows;
 }
 
-const refreshStops = () =>
-  (refreshing ??= loadStops()
-    .then(async (list) => {
-      stopsCache = { until: Date.now() + STOPS_TTL_MS, list };
-      await stored()
-        .replaceOne({ _id: "current" }, { at: Date.now(), list }, { upsert: true })
-        .catch((err) => console.error("smoke: couldn't store the bus stop list:", err.message));
-      return list;
-    })
-    .catch((err) => {
-      stopsCache.until = Date.now() + STOPS_RETRY_MS;
-      throw err;
-    })
-    .finally(() => {
-      refreshing = null;
-    }));
+// A list kept in memory and in MongoDB and refreshed daily, so it's there
+// straight after a restart and when LTA is down. `pack` and `unpack` turn it
+// into what is stored and back.
+function dailyList({ id, name, load, pack, unpack }) {
+  const stored = () => mongoose.connection.db.collection("smokebusstops");
+  let cache = { until: 0, list: null };
+  let refreshing = null;
+  let starting = null;
 
-async function firstStops() {
-  const doc = await stored().findOne({ _id: "current" }).catch(() => null);
-  if (doc?.list?.length) {
-    stopsCache = { until: doc.at + STOPS_TTL_MS, list: doc.list };
-    return doc.list;
+  const refresh = () =>
+    (refreshing ??= load()
+      .then(async (list) => {
+        cache = { until: Date.now() + LIST_TTL_MS, list };
+        await Promise.resolve()
+          .then(() => stored().replaceOne({ _id: id }, { at: Date.now(), ...pack(list) }, { upsert: true }))
+          .catch((err) => console.error(`smoke: couldn't store the ${name}:`, err.message));
+        return list;
+      })
+      .catch((err) => {
+        cache.until = Date.now() + LIST_RETRY_MS;
+        throw err;
+      })
+      .finally(() => {
+        refreshing = null;
+      }));
+
+  async function first() {
+    const doc = await stored()
+      .findOne({ _id: id })
+      .then((d) => d && { at: d.at, list: unpack(d) })
+      .catch(() => null);
+    if (doc?.list) {
+      cache = { until: doc.at + LIST_TTL_MS, list: doc.list };
+      return doc.list;
+    }
+    if (Date.now() < cache.until) throw new Error(`LTA ${name}: failed a moment ago`);
+    return refresh();
   }
-  if (Date.now() < stopsCache.until) throw new Error("LTA BusStops: failed a moment ago");
-  return refreshStops();
+
+  async function all() {
+    if (!cache.list) {
+      return (starting ??= first().finally(() => {
+        starting = null;
+      }));
+    }
+    // Old list: answer from it now, and fetch the new one in the background.
+    if (Date.now() >= cache.until) refresh().catch((err) => console.error(`smoke: keeping the old ${name}:`, err.message));
+    return cache.list;
+  }
+  // What is there now, without waiting; null starts loading it.
+  const now = () => {
+    all().catch(() => {});
+    return cache.list;
+  };
+  return { all, now };
 }
 
-async function allStops() {
-  if (!stopsCache.list) {
-    return (starting ??= firstStops().finally(() => {
-      starting = null;
-    }));
+// ---- Bus stops ----
+// Smoking checks use the list too: an answer must not change just because the
+// list couldn't be loaded.
+const { all: allStops } = dailyList({
+  id: "current",
+  name: "bus stop list",
+  load: async () => {
+    const list = (await getAll("BusStops"))
+      .map((s) => ({ code: s.BusStopCode, name: s.Description, road: s.RoadName, lat: Number(s.Latitude), lng: Number(s.Longitude) }))
+      .filter((s) => s.lat && s.lng);
+    if (!list.length) throw new Error("LTA BusStops: empty list");
+    return list;
+  },
+  pack: (list) => ({ list }),
+  unpack: (doc) => (doc.list?.length ? doc.list : null),
+});
+
+// ---- Routes, with first and last buses ----
+// Times are "HHMM" for [weekdays, Saturday, Sunday and public holidays], or null.
+const DAY_KEYS = ["WD", "SAT", "SUN"];
+const hhmm = (v) => (/^([01]\d|2[0-4])[0-5]\d$/.test(v) ? v : null);
+// Minutes into the service day: a bus at 00:15 belongs to the evening before.
+const serviceMinutes = (t) => {
+  const m = Number(t.slice(0, 2)) * 60 + Number(t.slice(2));
+  return m < 240 ? m + 1440 : m;
+};
+const earliest = (a, b) => (!a || !b ? a ?? b : serviceMinutes(a) <= serviceMinutes(b) ? a : b);
+
+// rows: [[no, direction, sequence, stop code, first, last]]
+function indexRoutes(rows) {
+  const byNo = new Map(); // bus number -> [[{ code, first, last }]], one list per direction
+  const grouped = new Map();
+  for (const [no, dir, seq, code, first, last] of rows) {
+    const key = `${no}/${dir}`;
+    if (!grouped.has(key)) grouped.set(key, { no, dir, stops: [] });
+    grouped.get(key).stops.push({ seq, code, first, last });
   }
-  // Old list: answer from it now, and fetch the new one in the background.
-  if (Date.now() >= stopsCache.until) refreshStops().catch((err) => console.error("smoke: keeping the old bus stop list:", err.message));
-  return stopsCache.list;
+  const byStop = new Map(); // stop code -> Map(bus number -> { no, to, first, last })
+  for (const { no, stops } of [...grouped.values()].sort((a, b) => a.dir - b.dir)) {
+    stops.sort((a, b) => a.seq - b.seq);
+    if (!byNo.has(no)) byNo.set(no, []);
+    byNo.get(no).push(stops.map(({ code, first, last }) => ({ code, first, last })));
+    const to = stops[stops.length - 1].code;
+    // Not the last stop: nobody gets on there, and on a loop its times are those of arriving.
+    for (const s of stops.slice(0, -1)) {
+      if (!byStop.has(s.code)) byStop.set(s.code, new Map());
+      const here = byStop.get(s.code);
+      const had = here.get(no);
+      // A number that passes twice: the earlier last bus is the safe one to show.
+      here.set(no, had ? { ...had, first: had.first.map((t, i) => earliest(t, s.first[i])), last: had.last.map((t, i) => earliest(t, s.last[i])) } : { no, to, first: s.first, last: s.last });
+    }
+  }
+  return { rows, byNo, byStop };
+}
+
+const routes = dailyList({
+  id: "routes",
+  name: "bus routes",
+  load: async () =>
+    indexRoutes(
+      (await getAll("BusRoutes")).map((r) => [r.ServiceNo, Number(r.Direction), Number(r.StopSequence), r.BusStopCode, DAY_KEYS.map((d) => hhmm(r[`${d}_FirstBus`])), DAY_KEYS.map((d) => hhmm(r[`${d}_LastBus`]))])
+    ),
+  pack: ({ rows }) => ({ gzip: zlib.gzipSync(JSON.stringify(rows)) }),
+  unpack: (doc) => (doc.gzip ? indexRoutes(JSON.parse(zlib.gunzipSync(doc.gzip.buffer ?? doc.gzip))) : null),
+});
+
+// Every stop of a bus number: [[{ code, name, first, last }]] per direction, or null.
+async function route(no) {
+  const [{ byNo }, stops] = await Promise.all([routes.all(), allStops()]);
+  const directions = byNo.get(no);
+  if (!directions) return null;
+  const names = new Map(stops.map((s) => [s.code, s.name]));
+  return directions.map((list) => list.map((s) => ({ ...s, name: names.get(s.code) ?? s.code })));
 }
 
 // The whole list for the app, which then finds and searches stops by itself.
@@ -181,16 +260,24 @@ async function fetchArrivals(code) {
   ]);
   if (!Array.isArray(body.Services)) throw new Error("LTA BusArrival: unexpected answer");
   const stop = stops.find((s) => s.code === code);
-  return body.Services.map((s) => ({
+  const here = routes.now()?.byStop.get(code);
+  const times = (no) => {
+    const s = here?.get(no);
+    return s && { first: s.first, last: s.last };
+  };
+  const coming = body.Services.map((s) => ({
     no: s.ServiceNo,
     to: s.NextBus?.DestinationCode || null,
     buses: [s.NextBus, s.NextBus2, s.NextBus3].map((b) => toBus(b, stop)).filter(Boolean),
-  }))
-    .filter((s) => s.buses.length)
-    .sort((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
+    ...times(s.ServiceNo),
+  })).filter((s) => s.buses.length);
+  const listed = new Set(coming.map((s) => s.no));
+  const idle = [...(here?.values() ?? [])].filter((s) => !listed.has(s.no)).map((s) => ({ no: s.no, to: s.to, buses: [], first: s.first, last: s.last }));
+  return [...coming, ...idle].sort((a, b) => a.no.localeCompare(b.no, "en", { numeric: true }));
 }
 
-// { at, services: [{ no, to, buses: [{ at, live, load, m?, dd? }] }] }, in
+// Every number that stops here, also those with nothing coming (no `buses`).
+// { at, services: [{ no, to, first?, last?, buses: [{ at, live, load, m?, dd? }] }] }, in
 // bus number order; the outer `at` is when LTA gave the answer. When LTA fails,
 // the last answer is used for up to 3 minutes: its times still count down.
 async function arrivals(code) {
@@ -247,4 +334,4 @@ function trains() {
   return promise;
 }
 
-module.exports = { configured, stopsNear, packedStops, arrivals, trains };
+module.exports = { configured, stopsNear, packedStops, route, arrivals, trains };

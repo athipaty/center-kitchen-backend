@@ -38,14 +38,22 @@ async function messageFor(lang, changes) {
 
 // Resolves { ok: true } or { ok: false, gone } — gone means the subscription
 // is dead (the user revoked it or uninstalled) and should be deleted.
-async function sendPush(subscription, payload) {
+async function sendPush(subscription, payload, options = {}) {
   ensureVapid();
   try {
-    await webpush.sendNotification(subscription, JSON.stringify(payload), { TTL: 24 * 3600 });
+    await webpush.sendNotification(subscription, JSON.stringify(payload), { TTL: 24 * 3600, ...options });
     return { ok: true };
   } catch (err) {
     return { ok: false, gone: err.statusCode === 404 || err.statusCode === 410, error: err.message };
   }
 }
 
-module.exports = { pushConfigured, messageFor, sendPush };
+const validSubscription = (s) =>
+  Boolean(s) &&
+  typeof s.endpoint === "string" &&
+  /^https:\/\//.test(s.endpoint) &&
+  s.endpoint.length < 1000 &&
+  typeof s.keys?.p256dh === "string" &&
+  typeof s.keys?.auth === "string";
+
+module.exports = { LANGS, validSubscription, pushConfigured, messageFor, sendPush };

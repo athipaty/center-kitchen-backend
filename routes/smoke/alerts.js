@@ -3,24 +3,12 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const SmokeAlert = require("../../models/smoke/SmokeAlert");
 const { readPoint, checkPoint, deviceHash, loadEngine, loadMeta } = require("./lib");
-const { pushConfigured } = require("./push");
+const { LANGS, pushConfigured, validSubscription } = require("./push");
 
 const router = express.Router();
 const MAX_POINTS = 20;
-const LANGS = ["en", "zh", "ms", "ta", "th"];
 
 const alertLimiter = rateLimit({ windowMs: 60 * 60_000, max: 30, standardHeaders: true, legacyHeaders: false, message: { error: "Too many changes. Try again later." } });
-
-function validSubscription(s) {
-  return (
-    s &&
-    typeof s.endpoint === "string" &&
-    /^https:\/\//.test(s.endpoint) &&
-    s.endpoint.length < 1000 &&
-    typeof s.keys?.p256dh === "string" &&
-    typeof s.keys?.auth === "string"
-  );
-}
 
 // Checks each point now so later runs can tell what changed.
 async function withVerdicts(points) {

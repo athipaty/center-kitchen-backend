@@ -1,6 +1,7 @@
 // Buses screen: stops near a point, live arrivals and train disruptions (LTA DataMall).
 // POST with a JSON body, so neither the position nor the stops someone uses
-// end up in request logs. Nothing here is stored.
+// end up in request logs. Only a bus alert is
+// stored, until it's sent (busAlerts.js).
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const router = express.Router();
@@ -71,6 +72,23 @@ router.post("/arrivals", async (req, res) => {
     ages: Object.fromEntries(codes.flatMap((c, i) => (results[i] ? [[c, Math.round((now - results[i].at) / 1000)]] : []))),
   });
 });
+
+// {"no":"143"} -> { no, directions: [[{ code, name, first, last }]] }. `first` and
+// `last`: "HHMM" on [weekdays, Saturday, Sunday and public holidays], or null.
+router.post("/route", async (req, res) => {
+  const no = req.body?.no;
+  if (typeof no !== "string" || !/^[0-9A-Z]{1,6}$/i.test(no)) return res.status(400).json({ error: "no must be a bus number" });
+  try {
+    const directions = await lta.route(no);
+    if (!directions) return res.status(404).json({ error: "Bus not found", code: "unknown_bus" });
+    res.json({ no, directions });
+  } catch (err) {
+    console.error("smoke: bus route failed:", err.message);
+    res.status(502).json({ error: "Couldn't load the route right now" });
+  }
+});
+
+router.use("/alerts", require("./busAlerts"));
 
 // { disrupted, lines, messages }
 router.get("/trains", async (_req, res) => {
