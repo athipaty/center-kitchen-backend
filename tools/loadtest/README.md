@@ -95,3 +95,15 @@ First 100 bots started before the server was up, so each step has 100 fewer play
 | 900 | full | 153 ms | 24.9 MB/s | 168 ms | 113 ms |
 
 Everyone in one area, fighting (`CROWD=meadow`): 100 players 12% CPU, 200 25%, 300 36% (update delay p95 50 ms, 30 MB/s out).
+
+## Quicker news of others (game v2.3.810)
+
+With up to 200 players on the server, an area's first update goes out at once and the next ones at least 30 ms apart
+(before: everything waited for a 50 ms beat). Above 200 players the 50 ms beat does it alone, as before.
+
+| players | CPU | update delay p50 | update delay p95 | msgs out/s |
+|---|---|---|---|---|
+| 40, before | 8% | 24 ms | 47 ms | 1,000 |
+| 40, now | 9% | 15 ms | 30 ms | 1,300 |
+| 160, before | 23% | 26 ms | 49 ms | 4,200 |
+| 160, now | 26% | 16 ms | 30 ms | 5,300 |

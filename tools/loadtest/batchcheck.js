@@ -22,8 +22,9 @@ function player(name, zone, pb) {
   for (const p of [A, B, C, F, G, H]) p.got = [], p.batches = 0, p.singles = 0, p.far = 0;
   for (let i = 0; i < 10; i++) { A.send(10 + i); await wait(10); } // 10 updates in 100 ms
   await wait(Number(process.env.WAIT) || 200);
+  // (game v2.3.810) news goes out at most every 30 ms now, so 10 updates in ~110 ms come in up to 5 batches (4 before)
   const fromA = (p) => p.got.filter((m) => m.peer === A.s.id);
-  ok(B.batches >= 1 && B.batches <= 4 && fromA(B).length <= 4 && fromA(B).at(-1).presence.x === 19, `a batch game gets A's updates in a few batches, the latest last (${B.batches} batches, x=${fromA(B).at(-1)?.presence.x})`);
+  ok(B.batches >= 1 && B.batches <= 6 && fromA(B).length <= 6 && fromA(B).at(-1).presence.x === 19, `a batch game gets A's updates in a few batches, the latest last (${B.batches} batches, x=${fromA(B).at(-1)?.presence.x})`);
   ok(C.batches === 0 && C.singles >= 1 && fromA(C).at(-1).presence.x === 19, `an older game still gets single "peer" messages (${C.singles})`);
   ok(!A.got.some((m) => m.peer === A.s.id) || A.batches > 0, "A's own entry may come in the batch (the game skips it)");
   ok(fromA(F).length === 0, "a player in another area gets nothing straight away");

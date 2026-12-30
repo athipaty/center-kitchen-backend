@@ -54,7 +54,20 @@ const farKey = (p) => [p.z, p.n, p.lv, p.c, p.d ? 1 : 0, p.lk, p.vd, chatMark(p)
 // last one (pd:1, _rm: fields gone), with a full one every few seconds and on entering an area. The server keeps the
 // whole update (socket.data.presence) and notes which fields changed (socket.data.dirty: a Set, or true for "all");
 // the next batch gives pb:2 games just those fields ({peer, pd:{...}, _rm:[...]}) and older games the whole update.
+// (game v2.3.810) an area's first news goes out at once instead of waiting for the next beat (up to 50 ms late, 25 on
+// average); the news after that waits until PEER_GAP_MS have passed since the last batch. With many players on the
+// server the 50 ms beat alone does the sending, as before: it is the cheaper way (tools/loadtest).
 const PEER_FLUSH_MS = 50;
+const PEER_GAP_MS = 30;
+const QUICK_MAX = 200; // players on the server
+const nearAt = new Map(); // "room:channel@zone" -> when its last batch went out
+const nearTimer = new Set();
+function quickNear(ns, room) {
+  if (nearTimer.has(room) || ns.sockets.size > QUICK_MAX) return;
+  nearTimer.add(room);
+  const t = setTimeout(() => { nearTimer.delete(room); try { flushNear(ns, room); } catch { /* the beat sends it */ } }, Math.max(1, PEER_GAP_MS - (Date.now() - (nearAt.get(room) || 0))));
+  if (t.unref) t.unref();
+}
 const FAR_FLUSH_EVERY = 5; // far batches every 5th flush: 250 ms
 const MAX_PRESENCE_KEYS = 90;
 const nearBatch = new Map(); // "room:channel@zone" -> Set(peer socket ids with news)
@@ -103,18 +116,22 @@ function emitBatch(ns, room, exceptRoom, fullList, deltaList = fullList, skipPf 
   if (whole.length) ns.to(whole).emit("peers", { p: fullList });
   for (const so of legacy) for (const info of fullList) if (info.peer !== so.id) so.emit("peer", info);
 }
+function flushNear(ns, room) {
+  const set = nearBatch.get(room);
+  if (!set) return;
+  nearBatch.delete(room); nearAt.set(room, Date.now());
+  const full = [], delta = [];
+  for (const sid of set) {
+    const so = ns.sockets.get(sid);
+    if (!so || !so.data.presence || so.data.presRoom !== room) continue;
+    const f = infoOf(so); full.push(f); delta.push(deltaOf(so, f));
+  }
+  emitBatch(ns, room, null, full, delta);
+}
 let flushN = 0;
 function flushPeers(ns) {
-  for (const [room, set] of nearBatch) {
-    nearBatch.delete(room);
-    const full = [], delta = [];
-    for (const sid of set) {
-      const so = ns.sockets.get(sid);
-      if (!so || !so.data.presence || so.data.presRoom !== room) continue;
-      const f = infoOf(so); full.push(f); delta.push(deltaOf(so, f));
-    }
-    emitBatch(ns, room, null, full, delta);
-  }
+  for (const room of [...nearBatch.keys()]) if (!nearTimer.has(room)) flushNear(ns, room);
+  if (nearAt.size > 500) nearAt.clear();
   if (++flushN % FAR_FLUSH_EVERY) return;
   for (const [key, g] of farBatch) {
     farBatch.delete(key);
@@ -348,7 +365,7 @@ function attachEmbervale(io) {
     };
     const relay = (zoneChanged) => {
       const p = socket.data.presence, near = socket.data.presRoom;
-      if (near) queueNear(near, socket.id);
+      if (near) { queueNear(near, socket.id); quickNear(ns, near); }
       const urgent = zoneChanged || farKey(p) !== farLast;
       if (urgent || Date.now() - farAt >= FAR_EVERY_MS) { if (farTimer) { clearTimeout(farTimer); farTimer = null; } sendFar(); }
       else if (!farTimer) farTimer = setTimeout(() => { try { sendFar(); } catch { /* ignore */ } }, FAR_EVERY_MS - (Date.now() - farAt));
