@@ -8,6 +8,7 @@ const router = express.Router();
 const { gunzipSync } = require("zlib");
 const lta = require("./lta");
 const rail = require("./rail");
+const onemap = require("./onemap");
 
 const STOPS_RADIUS_M = 500;
 const STOPS_LIMIT = 10;
@@ -107,6 +108,34 @@ router.post("/direct", async (req, res) => {
 });
 
 router.use("/alerts", require("./busAlerts"));
+
+// Ways to go by bus, MRT and on foot, leaving now, the first to arrive on top.
+// {"from":{"lat":1.35,"lng":103.84},"to":{...}} -> { now, trips: [{ start, end, walkM, fare, legs }] } (see onemap.js)
+const planLimiter = rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false, message: { error: "Too many trips. Try again in a minute.", code: "busy" } });
+const inSingapore = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && p.lat > 1.15 && p.lat < 1.48 && p.lng > 103.59 && p.lng < 104.1;
+router.post("/plan", planLimiter, async (req, res) => {
+  const { from, to } = req.body ?? {};
+  if (!inSingapore(from) || !inSingapore(to)) return res.status(400).json({ error: "from and to must be points in Singapore" });
+  if (!onemap.configured()) return res.status(503).json({ error: "Trips are not set up yet", code: "not_configured" });
+  try {
+    const trips = await onemap.planTrips({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng });
+    res.json({ now: Date.now(), trips });
+  } catch (err) {
+    console.error("smoke: trips failed:", err.message);
+    res.status(err.busy ? 503 : 502).json({ error: "Couldn't plan a trip right now", ...(err.busy && { code: "busy" }) });
+  }
+});
+
+// Every bus with its stops, for scripts/build-bus-lines.js in the app's repository:
+// { "13": [["55509", ...]] }, one list per direction.
+router.get("/route-list", async (_req, res) => {
+  try {
+    res.set("Cache-Control", "public, max-age=3600").json(await lta.routeList());
+  } catch (err) {
+    console.error("smoke: route list failed:", err.message);
+    res.status(502).json({ error: "Couldn't load the bus routes right now" });
+  }
+});
 
 // MRT and LRT stations and timetable, zipped, for the app to keep (see rail.js).
 router.get("/rail/network", async (req, res) => {

@@ -69,6 +69,91 @@ async function walkRoute(from, to) {
   return value;
 }
 
+// ---- Trips by bus and MRT ----
+const PLAN_CACHE_MS = 2 * 60_000;
+const PLAN_CACHE_MAX = 1000;
+const PLAN_CALLS_PER_MINUTE = 150; // OneMap allows 250 for everything together
+const WALK_ONLY_M = 1200;
+const planCache = new Map(); // "lat,lng>lat,lng" (to about 11 m) -> { at, promise }
+let planCalls = [];
+
+async function askPlan(from, to, mode) {
+  const now = Date.now();
+  planCalls = planCalls.filter((at) => now - at < 60_000);
+  if (planCalls.length >= PLAN_CALLS_PER_MINUTE) throw Object.assign(new Error("OneMap trips: too many this minute"), { busy: true });
+  planCalls.push(now);
+  const [date, time] = new Date(now + 8 * 3_600_000).toISOString().split("T"); // Singapore time
+  const [y, m, d] = date.split("-");
+  const params = new URLSearchParams({ start: `${from.lat},${from.lng}`, end: `${to.lat},${to.lng}`, routeType: "pt", date: `${m}-${d}-${y}`, time: time.slice(0, 8), mode, maxWalkDistance: "1000", numItineraries: "3" });
+  const call = async () => fetch(`${API}/public/routingsvc/route?${params}`, { headers: { Authorization: await token() }, signal: AbortSignal.timeout(15_000) });
+  let res = await call();
+  if (res.status === 401) {
+    tokenCache = { token: null, expiresAt: 0 };
+    res = await call();
+  }
+  const body = await res.json().catch(() => null);
+  // No way there is an answer too: OneMap sends it as an error without a plan.
+  if (res.status === 404 || (res.ok && body && !body.plan)) return [];
+  if (!res.ok || !Array.isArray(body?.plan?.itineraries)) throw new Error(`OneMap trips failed (${res.status}): ${body?.message ?? body?.error ?? ""}`);
+  return body.plan.itineraries;
+}
+
+const MODES = { WALK: "walk", BUS: "bus", SUBWAY: "rail", TRAM: "rail", RAIL: "rail" };
+const placeOf = (p) => ({ name: titleCase(p.name).replace(/ (MRT|LRT) Station$/i, " $1"), code: p.stopCode ?? null, lat: p.lat, lng: p.lon });
+// OneMap's itinerary -> { start, end, walkM, fare, legs: [{ mode, no, from, to, stops, start, end, m, path }] }, or null.
+function tidyTrip(it) {
+  const legs = (it.legs ?? []).map((l) => ({
+    mode: MODES[l.mode],
+    no: l.mode === "WALK" ? null : String(l.routeShortName || l.route || ""),
+    from: placeOf(l.from),
+    to: placeOf(l.to),
+    stops: Number(l.numIntermediateStops ?? l.intermediateStops?.length ?? 0) + 1,
+    start: l.startTime,
+    end: l.endTime,
+    m: Math.round(l.distance ?? 0),
+    path: l.legGeometry?.points ?? null,
+  }));
+  if (!legs.length || legs.some((l) => !l.mode || !l.start || !l.end || !l.from.lat || !l.to.lat)) return null;
+  const fare = Number.parseFloat(it.fare);
+  return { start: legs[0].start, end: legs[legs.length - 1].end, walkM: legs.reduce((a, l) => a + (l.mode === "walk" ? l.m : 0), 0), fare: fare > 0 ? fare : null, legs };
+}
+// Two trips with the same buses and trains are one way of going there.
+const wayOf = (t) => t.legs.filter((l) => l.mode !== "walk").map((l) => `${l.no}@${l.from.code}`).join(">");
+
+async function findTrips(from, to) {
+  const ways = new Map();
+  const add = (list) => {
+    for (const trip of list.map(tidyTrip).filter(Boolean)) if (!ways.has(wayOf(trip)) || trip.end < ways.get(wayOf(trip)).end) ways.set(wayOf(trip), trip);
+  };
+  const metres = Math.hypot((to.lat - from.lat) * 110_574, (to.lng - from.lng) * 111_320 * Math.cos((from.lat * Math.PI) / 180));
+  const walk = metres <= WALK_ONLY_M ? walkRoute(from, to).catch(() => null) : null;
+  add(await askPlan(from, to, "TRANSIT"));
+  // The same way three times over, at different times: ask for others.
+  if (ways.size < 3) for (const r of await Promise.allSettled(["BUS", "RAIL"].map((mode) => askPlan(from, to, mode)))) if (r.status === "fulfilled") add(r.value);
+  const w = await walk;
+  if (w && !ways.has("")) {
+    const start = Date.now();
+    const end = start + w.seconds * 1000;
+    const place = (p) => ({ name: "", code: null, lat: p.lat, lng: p.lng });
+    ways.set("", { start, end, walkM: w.metres, fare: null, legs: [{ mode: "walk", no: null, from: place(from), to: place(to), stops: 1, start, end, m: w.metres, path: null, points: w.path }] });
+  }
+  return [...ways.values()].sort((a, b) => a.end - b.end).slice(0, 5);
+}
+
+// Ways to go now, the first to arrive on top. The same trip asked again within
+// 2 minutes, by anyone, gets the same answer.
+function planTrips(from, to) {
+  const k = [from, to].map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join(">");
+  const hit = planCache.get(k);
+  if (hit && Date.now() - hit.at < PLAN_CACHE_MS) return hit.promise;
+  const promise = findTrips(from, to);
+  planCache.delete(k);
+  if (planCache.size >= PLAN_CACHE_MAX) planCache.delete(planCache.keys().next().value);
+  planCache.set(k, { at: Date.now(), promise });
+  promise.catch(() => planCache.get(k)?.promise === promise && planCache.delete(k));
+  return promise;
+}
+
 // OneMap names are in capitals ("OUR TAMPINES HUB"); show them as Title Case,
 // keeping acronyms and codes ("MRT", "EW14", "#01-23") as they are.
 const KEEP_CAPS = /^(MRT|LRT|HDB|NUS|NTU|SMU|SIT|SUSS|ITE|CBD|ECP|PIE|CTE|AYE|BKE|KPE|SLE|TPE|KJE|MCE|SAFRA|YMCA|YWCA|NEA|ACS|SGH|TTSH|KKH|NUH|CGH|UOB|OCBC|DBS|POSB|ESH|CC)$/;
@@ -125,4 +210,4 @@ async function searchPlaces(query) {
   return value;
 }
 
-module.exports = { configured, walkRoute, searchPlaces };
+module.exports = { configured, walkRoute, searchPlaces, planTrips };

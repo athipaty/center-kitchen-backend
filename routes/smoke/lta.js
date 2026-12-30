@@ -180,6 +180,8 @@ async function route(no) {
   return directions.map((list) => list.map((s) => ({ ...s, name: names.get(s.code) ?? s.code })));
 }
 
+const routeList = async () => Object.fromEntries([...(await routes.all()).byNo].map(([no, directions]) => [no, directions.map((d) => d.map((s) => s.code))]));
+
 // Directions of buses that pass one of `from` and later one of `to`, without
 // changing: [{ no, end, on: [[code, position]], off: [[code, position]] }].
 // From memory, so it costs LTA nothing.
@@ -355,4 +357,4 @@ function trains() {
   return promise;
 }
 
-module.exports = { get, dailyList, configured, stopsNear, packedStops, route, direct, arrivals, trains };
+module.exports = { get, dailyList, configured, stopsNear, packedStops, route, routeList, direct, arrivals, trains };
