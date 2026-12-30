@@ -69,9 +69,12 @@ const seconds = (t) => {
   return h * 3600 + m * 60 + (s || 0);
 };
 const CODE = /^(?:[A-Z]{2}\d{1,2}[A-Z]?|STC|PTC)/;
+const SPELLED = { "One-North": "one-north", Harbourfront: "HarbourFront", Macpherson: "MacPherson" };
 const tidyName = (name) => {
   const s = name.replace(/\s*\(?\b(?:(?:MRT|LRT)(?:\s*\/\s*(?:MRT|LRT))?\s*)?(?:station|stn)\b\)?.*$/i, "").replace(/\s*\((?:[A-Z]{2}\d+[\s/,-]*)+\)\s*$/, "").trim() || name;
-  return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s\-('/])([a-z])/g, (_, a, b) => a + b.toUpperCase()) : s;
+  if (s !== s.toUpperCase()) return s;
+  const title = s.toLowerCase().replace(/(^|[\s\-('/])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+  return SPELLED[title] ?? title;
 };
 
 // -> { stations: [[codes, name, lat, lng]], services: [[days from Sunday, start, end, { date: 1|2 }]],
