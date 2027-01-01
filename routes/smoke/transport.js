@@ -114,11 +114,11 @@ router.use("/alerts", require("./busAlerts"));
 const planLimiter = rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false, message: { error: "Too many trips. Try again in a minute.", code: "busy" } });
 const inSingapore = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && p.lat > 1.15 && p.lat < 1.48 && p.lng > 103.59 && p.lng < 104.1;
 router.post("/plan", planLimiter, async (req, res) => {
-  const { from, to } = req.body ?? {};
+  const { from, to, busOnly } = req.body ?? {};
   if (!inSingapore(from) || !inSingapore(to)) return res.status(400).json({ error: "from and to must be points in Singapore" });
   if (!onemap.configured()) return res.status(503).json({ error: "Trips are not set up yet", code: "not_configured" });
   try {
-    const trips = await onemap.planTrips({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng });
+    const trips = await onemap.planTrips({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, busOnly === true);
     res.json({ now: Date.now(), trips });
   } catch (err) {
     console.error("smoke: trips failed:", err.message);
