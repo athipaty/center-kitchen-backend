@@ -1890,6 +1890,25 @@ router.get('/payment-policies/debug', async (req, res) => {
 router.get('/selling-limits/debug', async (req, res) => {
   try {
     const token = await getAccessToken();
+
+    // Surface the Finances API's real error body — /selling-limits silently swallows this
+    // into a generic "estimated" fallback, which hides whether the 404 is a scope issue, a
+    // wrong date format, or something else entirely.
+    let financesDebug;
+    try {
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const url = `https://api.ebay.com/sell/finances/v1/transaction?transaction_type=SALE&transaction_date_range.from=${monthStart}&limit=200`;
+      const finRes = await axios.get(url, { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 });
+      financesDebug = { ok: true, url, status: finRes.status, transactionCount: finRes.data?.transactions?.length ?? null };
+    } catch (err) {
+      financesDebug = {
+        ok: false,
+        status: err.response?.status || null,
+        body: err.response?.data || err.message,
+      };
+    }
+
     const creds = `<RequesterCredentials><eBayAuthToken>${token}</eBayAuthToken></RequesterCredentials>`;
     const xml = `<?xml version="1.0" encoding="utf-8"?>
       <GetMyeBaySellingRequest xmlns="urn:ebay:apis:eBLBaseComponents">
@@ -1934,6 +1953,7 @@ router.get('/selling-limits/debug', async (req, res) => {
       return { itemId, hasVariations: vars.length > 0, varCount: vars.length, qty };
     });
     res.json({
+      financesDebug,
       activeItemCount: activeItems.length,
       soldTxCount: soldTxs.length,
       unsoldItemCount: unsoldItems.length,
