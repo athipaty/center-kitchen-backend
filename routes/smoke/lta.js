@@ -280,6 +280,7 @@ function toBus(bus, stop) {
     at: bus.EstimatedArrival,
     live,
     load: bus.Load || null,
+    ...(typeof bus.Feature === "string" && { wab: bus.Feature === "WAB" }), // takes wheelchairs
     ...(m != null && { m }),
     ...(["SD", "DD", "BD"].includes(bus.Type) && { type: bus.Type }), // single deck, double deck, bendy
     ...(bus.Type === "DD" && { dd: true }), // for apps from before `type`
