@@ -2,6 +2,8 @@
 // Google Play (game js/testers.js). The list is private: only admins can see it, to paste into the Play Console.
 //  POST   /testers       sign up (anyone; one entry per email, signing up again just updates it)
 //  GET    /testers       the list (admins only)
+//  POST   /testers/ready the game asks "can this player install the app now?": yes once an admin marked the email as added
+//  POST   /testers/added mark emails as put in the Play Console, or undo it: {ids, on} (admins only)
 //  DELETE /testers/:id   remove someone (admins only)
 //  DELETE /testers       remove everyone, after the test (admins only)
 const express = require("express");
@@ -16,6 +18,7 @@ const router = express.Router();
 const MAX = 1000;
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,}$/;
 const signLimiter = rateLimit({ windowMs: 10 * 60_000, max: 8, standardHeaders: true, legacyHeaders: false, message: { error: "Too many sign-ups at once. Try again in a few minutes." } });
+const readyLimiter = rateLimit({ windowMs: 10 * 60_000, max: 30, standardHeaders: true, legacyHeaders: false, message: { error: "Too many" } });
 function whoAmI(req) {
   const h = req.headers.authorization;
   if (!h || !h.startsWith("Bearer ")) return null;
@@ -36,10 +39,29 @@ router.post("/testers", signLimiter, async (req, res) => {
   } catch { res.status(500).json({ error: "Could not sign you up" }); }
 });
 
+// the email saved on the player's device decides; without one, the last sign-up made with this game account
+router.post("/testers/ready", readyLimiter, async (req, res) => {
+  try {
+    const email = String((req.body && req.body.email) || "").trim().toLowerCase().slice(0, 254), user = whoAmI(req);
+    let t = null;
+    if (email) { if (EMAIL_RE.test(email)) t = await EmberTester.findOne({ email }).lean(); }
+    else if (user) t = await EmberTester.findOne({ user }).sort({ at: -1 }).lean();
+    res.json({ ready: !!(t && t.added) });
+  } catch { res.status(500).json({ error: "Could not check" }); }
+});
+
+router.post("/testers/added", requireEmbervaleAuth, adminOnly, async (req, res) => {
+  try {
+    const ids = (Array.isArray(req.body && req.body.ids) ? req.body.ids : []).slice(0, MAX).map(String).filter((id) => mongoose.isValidObjectId(id));
+    await EmberTester.updateMany({ _id: { $in: ids } }, { $set: { added: req.body.on === false ? null : new Date() } });
+    res.json({ ok: true });
+  } catch { res.status(500).json({ error: "Could not save" }); }
+});
+
 router.get("/testers", requireEmbervaleAuth, adminOnly, async (req, res) => {
   try {
     const list = await EmberTester.find({}).sort({ at: 1 }).lean();
-    res.json({ testers: list.map(t => ({ id: String(t._id), email: t.email, name: t.name, user: t.user, at: t.at })) });
+    res.json({ testers: list.map(t => ({ id: String(t._id), email: t.email, name: t.name, user: t.user, at: t.at, added: !!t.added })) });
   } catch { res.status(500).json({ error: "Could not load the list" }); }
 });
 

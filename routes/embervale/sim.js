@@ -80,6 +80,8 @@ function spawnTile(zoneId, type) {
   return l[Math.floor(Math.random() * l.length)];
 }
 
+const WB_PER_FOE = 0.7, WB_FOE_MAX = 10, WB_FOE_S = 60;
+
 class ZoneSim {
   constructor(zoneId) {
     this.id = zoneId;
@@ -110,7 +112,18 @@ class ZoneSim {
   bossState() {
     const m = this.wb;
     if (!m) return null;
-    return { t: m.type, i: m.idx, s: this.mobState(m) };
+    return { t: m.type, i: m.idx, s: this.mobState(m), h: m.d.hp };
+  }
+
+  // (game v2.3.786, owner OK) a world boss's HP grows with the number of players fighting it: the exported hp is for
+  // one, each more adds 70% of it, up to ten. Somebody who has not hit it for a minute stops counting. The share of HP
+  // left stays the same when the count changes. Helper bots never count (see hit).
+  wbScale(m) {
+    if (!m || !m.world || m.dead || !m.foes) return;
+    for (const [id, t] of m.foes) if (this.now - t > WB_FOE_S) m.foes.delete(id);
+    const hp = Math.round(MOBS[m.type].hp * (1 + WB_PER_FOE * (clamp(m.foes.size, 1, WB_FOE_MAX) - 1)));
+    if (hp === m.d.hp) return;
+    m.hp = (m.hp / m.d.hp) * hp; m.d = { ...m.d, hp };
   }
 
   // the guild war begins or ends: another map. When the walls come back, monsters standing in one step out of it
@@ -260,8 +273,10 @@ class ZoneSim {
     const cap = 400 + clamp(Math.floor(Number(player.lv) || 1) + (player.rb ? 70 : 0) + (player.j3 ? 30 : 0), 1, 130) * 150;
     const dmg = clamp(Math.round(Number(h.d) || 0), 0, cap);
     if (dmg <= 0) return;
+    if (m.world && !player.bot) { if (!m.foes) m.foes = new Map(); m.foes.set(player.id, this.now); this.wbScale(m); }
     m.hp -= dmg;
-    m.stunUntil = this.now + 0.22;
+    // (game v2.3.800) high bosses (Lv 50+) and world bosses keep walking through hits; anything else stumbles for a moment
+    if (!(m.world || m.d.world || (m.d.boss && m.d.lv >= 50))) m.stunUntil = this.now + 0.22;
     // the server's helper bots (worldbots.js) never go on the list: no drops, and never the MVP of a world boss
     if (!player.bot) {
       m.dmg.set(player.id, (m.dmg.get(player.id) || 0) + dmg);
@@ -325,6 +340,7 @@ class ZoneSim {
   }
 
   updateMob(m, dt, T) {
+    if (m.world && this.now >= (m.scT || 0)) { m.scT = this.now + 1; this.wbScale(m); }
     const d = m.d;
     // a night monster (game v1.17.1+, e.g. the Grand Scarecrow) only rises after dark
     if (m.dead) { if (!m.world && this.now >= m.respawnAt) { if (d.night && !isNight()) m.respawnAt = this.now + 20; else this.spawn(m.type, m); } return; }

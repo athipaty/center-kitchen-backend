@@ -4,6 +4,7 @@
 // Every handler is wrapped so a bad message only fails that socket.
 const EmberAccount = require("../../models/embervale/EmberAccount");
 const EmberReport = require("../../models/embervale/EmberReport");
+const EmberTester = require("../../models/embervale/EmberTester");
 
 const REASONS = ["spam", "abuse", "cheating", "name", "other"];
 const REPORTS_PER_10MIN = 5;
@@ -61,6 +62,25 @@ function chatAllowed(socket, kind, text, to) {
   return true;
 }
 
+// (game v2.3.757) what an online player plays on, for admins only. Held in memory while they are connected, never stored.
+// The game says it when it joins ({os, app}); an older game is read from its browser's name
+const OSES = ["Android", "iOS", "Windows", "Mac", "Linux", "Other"];
+function deviceOf(s) {
+  const d = s.data.dv; if (d) return d;
+  const ua = String((s.handshake && s.handshake.headers && s.handshake.headers["user-agent"]) || "");
+  return { os: /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iOS" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "Mac" : /Linux|CrOS/i.test(ua) ? "Linux" : "Other", app: 0 };
+}
+const cleanDevice = (d) => (d && typeof d === "object" && OSES.includes(d.os) ? { os: d.os, app: d.app === 1 || d.app === 2 ? d.app : 0 } : null);
+
+// which of these accounts signed up to test the Android app: 1 = signed up, 2 = their email is in the Play Console too
+async function testersOf(users) {
+  const out = {}, q = [...new Set(users.filter(Boolean))];
+  if (!q.length) return out;
+  for (const t of await EmberTester.find({ user: { $in: q } }, { user: 1, added: 1 }).lean()) out[t.user] = Math.max(out[t.user] || 0, t.added ? 2 : 1);
+  return out;
+}
+const INVITE_GAP = 10 * 60_000, invited = new Map(); // account -> when an admin last invited them to the app
+
 function playerRow(s) {
   const p = s.data.presence || {}, m = mutedFor(s);
   return { peer: s.id, name: nameOf(s), account: s.data.username || null, lv: Number(p.lv) || 1, zone: clean(p.z, 16), channel: s.data.channel || "", muted: m > 0 ? minutes(m) : 0, admin: isAdmin(s) };
@@ -75,6 +95,32 @@ function attachMod(socket, ns) {
   const error = (text) => socket.emit("socialError", { error: text });
   if (isAdmin(socket)) socket.emit("modHello", { admin: true });
   if (mutedFor(socket) > 0) socket.emit("modMuted", { minutes: minutes(mutedFor(socket)) });
+
+  socket.on("modDevices", async (msg, ack) => {
+    try {
+      if (typeof ack !== "function" || !isAdmin(socket)) return;
+      const list = [...ns.sockets.values()].filter((s) => s.data.channel);
+      let ts = {}; try { ts = await testersOf(list.map((s) => s.data.username)); } catch { /* the devices still show */ }
+      const peers = {}; for (const s of list) { const t = ts[s.data.username]; peers[s.id] = t ? { ...deviceOf(s), ts: t } : deviceOf(s); }
+      ack({ peers });
+    } catch { /* ignore */ }
+  });
+
+  // (game v2.3.784) an admin asks one registered tester who is not in the Play app to play there: their game shows a card.
+  // The answer says whether that game really got it (an older game has no such card, so it never answers)
+  socket.on("modAppInvite", async (msg, ack) => {
+    if (typeof ack !== "function" || !isAdmin(socket)) return;
+    try {
+      const t = ns.sockets.get(String(msg && msg.peer));
+      if (!t || !t.data.channel) return ack({ err: "gone" });
+      if (deviceOf(t).app === 2) return ack({ err: "inapp" });
+      const u = t.data.username;
+      if ((await testersOf([u]))[u] !== 2) return ack({ err: "nottester" });
+      if (Date.now() - (invited.get(u) || 0) < INVITE_GAP) return ack({ err: "recent" });
+      invited.set(u, Date.now());
+      t.timeout(6000).emit("appInvite", {}, (e) => { if (e) invited.delete(u); ack(e ? { err: "old" } : { ok: true }); });
+    } catch { ack({ err: "failed" }); }
+  });
 
   // ---- reports: anyone can report a player who is online
   const sent = []; // { t, peer } of this socket's recent reports
@@ -159,4 +205,4 @@ function attachMod(socket, ns) {
   }, true);
 }
 
-module.exports = { attachMod, loadModeration, filterPresenceChat, chatAllowed, isAdmin, isAdminName };
+module.exports = { cleanDevice, deviceOf, attachMod, loadModeration, filterPresenceChat, chatAllowed, isAdmin, isAdminName };
