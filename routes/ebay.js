@@ -1898,7 +1898,9 @@ router.get('/selling-limits/debug', async (req, res) => {
     try {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-      const url = `https://api.ebay.com/sell/finances/v1/transaction?transaction_type=SALE&transaction_date_range.from=${monthStart}&limit=200`;
+      const typeFilter = encodeURIComponent('transactionType:{SALE}');
+      const dateFilter = encodeURIComponent(`transactionDate:[${monthStart}..${now.toISOString()}]`);
+      const url = `https://apiz.ebay.com/sell/finances/v1/transaction?filter=${typeFilter}&filter=${dateFilter}&limit=200`;
       const finRes = await axios.get(url, { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 });
       financesDebug = { ok: true, url, status: finRes.status, transactionCount: finRes.data?.transactions?.length ?? null };
     } catch (err) {
@@ -2128,10 +2130,17 @@ router.get('/selling-limits', async (req, res) => {
     let usedRevUsd = soldRevenueUsd; // fallback: estimate from active listing QuantitySold
     let revenueSource = 'estimated';
     try {
+      // Was hitting api.ebay.com with transaction_type/transaction_date_range.from query
+      // params and getting a bare 404 — confirmed via eBay's own getTransactions docs that
+      // this API lives on apiz.ebay.com (not api.ebay.com) and takes repeated `filter` params
+      // with a different syntax: transactionType:{SALE} and transactionDate:[start..end],
+      // the date range needs both ends, not just a lower bound.
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const typeFilter = encodeURIComponent('transactionType:{SALE}');
+      const dateFilter = encodeURIComponent(`transactionDate:[${monthStart}..${now.toISOString()}]`);
       const finRes = await axios.get(
-        `https://api.ebay.com/sell/finances/v1/transaction?transaction_type=SALE&transaction_date_range.from=${monthStart}&limit=200`,
+        `https://apiz.ebay.com/sell/finances/v1/transaction?filter=${typeFilter}&filter=${dateFilter}&limit=200`,
         { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 }
       );
       if (finRes.data?.transactions?.length >= 0) {
