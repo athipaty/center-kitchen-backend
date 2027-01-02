@@ -208,6 +208,9 @@ router.use("/alerts", require("./alerts"));
 // Bus stops, live bus arrivals and train disruptions (LTA)
 router.use("/transport", require("./transport"));
 
+// "Can a wheelchair get in?"
+router.use("/access", require("./access"));
+
 // "Report a problem" from the app
 router.use("/reports", require("./reports"));
 
