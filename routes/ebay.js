@@ -2143,8 +2143,11 @@ router.get('/selling-limits', async (req, res) => {
         `https://apiz.ebay.com/sell/finances/v1/transaction?filter=${typeFilter}&filter=${dateFilter}&limit=200`,
         { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 }
       );
-      if (finRes.data?.transactions?.length >= 0) {
-        usedRevUsd = (finRes.data.transactions || []).reduce((sum, tx) => {
+      // A 204 (no transactions this range) has no body at all, so finRes.data is undefined —
+      // that's still a successful live call, just with zero transactions, not a reason to fall
+      // back to the estimate. Only a thrown error (network failure, non-2xx) should do that.
+      if (finRes.status === 200 || finRes.status === 204) {
+        usedRevUsd = (finRes.data?.transactions || []).reduce((sum, tx) => {
           const amt = parseFloat(tx.amount?.value || '0');
           // Convert to USD if in SGD
           if (tx.amount?.currency === 'SGD') return sum + amt * sgdToUsd;
