@@ -52,7 +52,7 @@ const kindOf = (floor, rand) => { if (floor < 2 || isBoss(floor)) return ""; con
 // a boss. Never the special kind just played; a treasure room or a rest room at most once between two bosses, and the
 // treasure room no more often than chance gave it before. A game that does not know doors (r.door) goes on by chance.
 // "rest": nobody to fight for a few seconds while the game heals its hero. It pays no coins, no blessing and no rank.
-const REST_MS = 9000, DOOR_MS = 10_000, LOOT_DOOR = 0.12, REST_DOOR = 0.3;
+const REST_MS = 9000, DOOR_MS = 15_000, LOOT_DOOR = 0.12, REST_DOOR = 0.3;
 function doorsFor(r, rand = Math.random) {
   const next = r.floor + 1, last = r.plan?.kind || "", b = blockOf(next), seen = r.seen || {};
   if (!r.door || isBoss(next) || next > MAX_FLOOR) return [];
