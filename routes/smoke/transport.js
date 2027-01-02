@@ -8,6 +8,7 @@ const router = express.Router();
 const { gunzipSync } = require("zlib");
 const lta = require("./lta");
 const rail = require("./rail");
+const { tripsToStop } = require("./toStop");
 const onemap = require("./onemap");
 
 const STOPS_RADIUS_M = 500;
@@ -111,13 +112,21 @@ router.use("/alerts", require("./busAlerts"));
 
 // Ways to go by bus, MRT and on foot, leaving now, the first to arrive on top.
 // {"from":{"lat":1.35,"lng":103.84},"to":{...}} -> { now, trips: [{ start, end, walkM, fare, legs }] } (see onemap.js)
+// `busOnly`: no trains. `stop`: the code of a bus stop at `to`; only ways whose last bus stops there
+// itself (see toStop.js). `approx` on a trip: the wait and ride of the last bus are estimates.
 const planLimiter = rateLimit({ windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false, message: { error: "Too many trips. Try again in a minute.", code: "busy" } });
 const inSingapore = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && p.lat > 1.15 && p.lat < 1.48 && p.lng > 103.59 && p.lng < 104.1;
 router.post("/plan", planLimiter, async (req, res) => {
-  const { from, to, busOnly } = req.body ?? {};
+  const { from, to, busOnly, stop } = req.body ?? {};
+  if (stop !== undefined && !/^\d{5}$/.test(stop)) return res.status(400).json({ error: "stop must be a bus stop code" });
   if (!inSingapore(from) || !inSingapore(to)) return res.status(400).json({ error: "from and to must be points in Singapore" });
   if (!onemap.configured()) return res.status(503).json({ error: "Trips are not set up yet", code: "not_configured" });
   try {
+    if (stop) {
+      const trips = await tripsToStop({ lat: from.lat, lng: from.lng }, String(stop), busOnly === true);
+      if (!trips) return res.status(404).json({ error: "Bus stop not found", code: "unknown_stop" });
+      return res.json({ now: Date.now(), trips });
+    }
     const trips = await onemap.planTrips({ lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, busOnly === true);
     res.json({ now: Date.now(), trips });
   } catch (err) {

@@ -120,7 +120,7 @@ function tidyTrip(it) {
 // Two trips with the same buses and trains are one way of going there.
 const wayOf = (t) => t.legs.filter((l) => l.mode !== "walk").map((l) => `${l.no}@${l.from.code}`).join(">");
 
-async function findTrips(from, to, busOnly) {
+async function findTrips(from, to, busOnly, quick) {
   const ways = new Map();
   const add = (list) => {
     for (const trip of list.map(tidyTrip).filter(Boolean)) if (!ways.has(wayOf(trip)) || trip.end < ways.get(wayOf(trip)).end) ways.set(wayOf(trip), trip);
@@ -130,7 +130,7 @@ async function findTrips(from, to, busOnly) {
   const list = await askPlan(from, to, busOnly ? "BUS" : "TRANSIT");
   add(busOnly ? list.filter((it) => (it.legs ?? []).every((l) => MODES[l.mode] !== "rail")) : list);
   // The same way three times over, at different times: ask for others.
-  if (!busOnly && ways.size < 3) for (const r of await Promise.allSettled(["BUS", "RAIL"].map((mode) => askPlan(from, to, mode)))) if (r.status === "fulfilled") add(r.value);
+  if (!busOnly && !quick && ways.size < 3) for (const r of await Promise.allSettled(["BUS", "RAIL"].map((mode) => askPlan(from, to, mode)))) if (r.status === "fulfilled") add(r.value);
   const w = await walk;
   if (w && !ways.has("")) {
     const start = Date.now();
@@ -143,11 +143,12 @@ async function findTrips(from, to, busOnly) {
 
 // Ways to go now, the first to arrive on top. The same trip asked again within
 // 2 minutes, by anyone, gets the same answer. `busOnly`: no trains.
-function planTrips(from, to, busOnly = false) {
-  const k = [from, to].map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join(">") + (busOnly ? " bus" : "");
+// `quick`: one call to OneMap only.
+function planTrips(from, to, busOnly = false, quick = false) {
+  const k = [from, to].map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join(">") + (busOnly ? " bus" : quick ? " quick" : "");
   const hit = planCache.get(k);
   if (hit && Date.now() - hit.at < PLAN_CACHE_MS) return hit.promise;
-  const promise = findTrips(from, to, busOnly);
+  const promise = findTrips(from, to, busOnly, quick);
   planCache.delete(k);
   if (planCache.size >= PLAN_CACHE_MAX) planCache.delete(planCache.keys().next().value);
   planCache.set(k, { at: Date.now(), promise });

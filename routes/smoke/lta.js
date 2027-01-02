@@ -201,6 +201,19 @@ async function direct(from, to) {
   return found;
 }
 
+// Every bus that stops at a stop, where you can get off: [{ no, stops: [{ code, first, last }], at }],
+// `at`: its place in the list.
+async function servicesTo(code) {
+  const found = [];
+  for (const [no, directions] of (await routes.all()).byNo) {
+    for (const stops of directions) {
+      const at = stops.map((s) => s.code).lastIndexOf(code);
+      if (at > 0) found.push({ no, stops, at });
+    }
+  }
+  return found;
+}
+
 // The whole list for the app, which then finds and searches stops by itself.
 // Zipped once per list, not per request: { etag, gzip } of [[code, name, road, lat, lng]].
 let packed = { list: null };
@@ -357,4 +370,4 @@ function trains() {
   return promise;
 }
 
-module.exports = { get, dailyList, configured, stopsNear, packedStops, route, routeList, direct, arrivals, trains };
+module.exports = { get, dailyList, configured, allStops, stopsNear, packedStops, route, routeList, direct, servicesTo, arrivals, trains };
